@@ -40,7 +40,7 @@ class _QuizPageState extends State<QuizPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
           children: [
-            Text('本测试只评估你自己，结果不会影响小知。', style: AppText.footnote),
+            const Text('本测试只评估你自己，结果不会影响小知。', style: AppText.footnote),
             for (var i = 0; i < _questions.length; i++) ...[
               SectionHeader('第 ${i + 1} 题'),
               SoftCard(

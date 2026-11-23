@@ -70,7 +70,7 @@ class ReportPage extends StatelessWidget {
             const SectionHeader('后续建议'),
             SoftCard(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('1. 完成下方独立测试，检验你自己的真实掌握。', style: AppText.callout),
+                const Text('1. 完成下方独立测试，检验你自己的真实掌握。', style: AppText.callout),
                 const SizedBox(height: 6),
                 Text(s.gaps.isEmpty ? '2. 尝试讲解延伸问题：不相关与独立在联合正态下为何等价。' : '2. 针对未讲清的要点重新备课再教一次。', style: AppText.callout),
               ]),

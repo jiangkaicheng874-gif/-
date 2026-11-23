@@ -88,7 +88,7 @@ class _PrepPageState extends State<PrepPage> {
                   const SectionHeader('讲解提示'),
                   SoftCard(child: SizedBox(width: double.infinity, child: _bullets(s.point.tips, dot: AppColors.green))),
                   const SectionHeader('我的讲解提纲'),
-                  Text('用自己的话写下你打算怎么讲，不要照抄上面的资料。', style: AppText.footnote),
+                  const Text('用自己的话写下你打算怎么讲，不要照抄上面的资料。', style: AppText.footnote),
                   const SizedBox(height: 10),
                   SoftCard(
                     child: TextField(
