@@ -11,6 +11,14 @@ class AppState extends ChangeNotifier {
 
   Basis basis = Basis.normal;
 
+  /// 底部标签栏当前选中项：0 首页 / 1 授课 / 2 报告 / 3 小知
+  int tab = 0;
+
+  void selectTab(int i) {
+    tab = i;
+    notifyListeners();
+  }
+
   // ---- AI 同学：跨会话保留 ----
   int exp = 35;
   final Map<String, double> mastery = {for (final c in demoConcepts) c.key: 0.1};

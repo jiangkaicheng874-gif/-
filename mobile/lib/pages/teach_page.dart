@@ -55,6 +55,7 @@ class _TeachPageState extends State<TeachPage> {
   void _finish(AppState s) {
     FocusScope.of(context).unfocus();
     s.endSession();
+    s.selectTab(2);
     Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const ReportPage()));
   }
 

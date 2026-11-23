@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'pages/home_page.dart';
+import 'pages/root_shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 
@@ -40,7 +40,7 @@ class _BudongAppState extends State<BudongApp> {
         title: '不懂同学',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
-        home: const HomePage(),
+        home: const RootShell(),
       ),
     );
   }

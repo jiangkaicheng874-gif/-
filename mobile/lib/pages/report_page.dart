@@ -4,7 +4,6 @@ import '../data/mock_data.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
-import 'profile_page.dart';
 import 'quiz_page.dart';
 
 class ReportPage extends StatelessWidget {
@@ -95,7 +94,10 @@ class ReportPage extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const ProfilePage())),
+              onPressed: () {
+                s.selectTab(3);
+                Navigator.popUntil(context, (r) => r.isFirst);
+              },
               child: const Text('查看小知的档案'),
             ),
           ],

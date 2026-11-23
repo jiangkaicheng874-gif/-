@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
@@ -12,6 +13,7 @@ class ProfilePage extends StatelessWidget {
     final score = s.takeExam();
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       showDragHandle: true,
       backgroundColor: AppColors.card,
       builder: (ctx) => SafeArea(
@@ -36,75 +38,52 @@ class ProfilePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('小知的档案')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-          children: [
-            SoftCard(
-              padding: const EdgeInsets.all(20),
-              child: Column(children: [
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [Color(0xFF64D2FF), AppColors.blue])),
-                  alignment: Alignment.center,
-                  child: const Text('知', style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(height: 12),
-                Text('${s.studentName} · Lv.${s.level}', style: AppText.title),
-                const SizedBox(height: 4),
-                Text(s.studentStatus, style: AppText.footnote),
-                const SizedBox(height: 14),
-                SoftProgress(value: s.levelProgress),
-                const SizedBox(height: 6),
-                Text('累计 ${s.exp} EXP · 已教学 ${s.history.length} 次', style: AppText.caption),
-              ]),
-            ),
-            const SectionHeader('已学知识（模拟掌握度）'),
-            SoftCard(
-              child: Column(children: [
-                for (final c in demoConcepts)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text(c.name, style: AppText.callout),
-                        Text('${(s.mastery[c.key]! * 100).round()}%', style: AppText.footnote),
-                      ]),
-                      const SizedBox(height: 6),
-                      SoftProgress(value: s.mastery[c.key]!, color: AppColors.green),
-                    ]),
-                  ),
-              ]),
-            ),
-            const SectionHeader('待解决问题'),
-            SoftCard(
-              child: s.openQuestions.isEmpty
-                  ? const Text('暂时没有疑问啦。', style: AppText.callout)
-                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      for (final q in s.openQuestions) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('❓ $q', style: AppText.callout)),
-                    ]),
-            ),
-            const SectionHeader('历史教学记录'),
-            for (final r in s.history) ...[
-              SoftCard(
-                child: Row(children: [
-                  Expanded(child: Text(r.title, style: AppText.headline)),
-                  Text('${r.date} · ${r.covered}/${r.total}', style: AppText.footnote),
+    return LargeTitleScaffold(
+      title: '小知',
+      children: [
+        SoftCard(
+          padding: const EdgeInsets.all(22),
+          child: Column(children: [
+            const StudentAvatar(size: 84),
+            const SizedBox(height: 12),
+            Text('${s.studentName} · Lv.${s.level}', style: AppText.title),
+            const SizedBox(height: 4),
+            Text(s.studentStatus, style: AppText.footnote),
+            const SizedBox(height: 16),
+            SoftProgress(value: s.levelProgress),
+            const SizedBox(height: 8),
+            Text('累计 ${s.exp} EXP · 已教学 ${s.history.length} 次', style: AppText.caption),
+          ]),
+        ),
+        const SectionHeader('已学知识'),
+        SoftCard(
+          child: Column(children: [
+            for (final c in demoConcepts)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Text(c.name, style: AppText.callout),
+                    Text('${(s.mastery[c.key]! * 100).round()}%', style: AppText.footnote),
+                  ]),
+                  const SizedBox(height: 6),
+                  SoftProgress(value: s.mastery[c.key]!, color: AppColors.green),
                 ]),
               ),
-              const SizedBox(height: 8),
-            ],
-            const SizedBox(height: 20),
-            if (s.lastExamScore != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Center(child: Text('上次虚拟考试：${s.lastExamScore} 分', style: AppText.footnote))),
-            PrimaryButton(label: '让小知参加虚拟考试', icon: Icons.assignment_outlined, color: AppColors.purple, onPressed: () => _exam(context, s)),
-            const SizedBox(height: 10),
-            TextButton(onPressed: () => Navigator.popUntil(context, (r) => r.isFirst), child: const Text('回到首页')),
-          ],
+          ]),
         ),
-      ),
+        const SectionHeader('待解决问题'),
+        s.openQuestions.isEmpty
+            ? const SoftCard(child: Text('暂时没有疑问啦。', style: AppText.callout))
+            : InsetGroup(children: [
+                for (final q in s.openQuestions)
+                  GroupRow(leading: const IconTile(CupertinoIcons.question, color: AppColors.orange), title: q),
+              ]),
+        const SizedBox(height: 24),
+        if (s.lastExamScore != null)
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Center(child: Text('上次虚拟考试：${s.lastExamScore} 分', style: AppText.footnote))),
+        PrimaryButton(label: '让小知参加虚拟考试', icon: CupertinoIcons.pencil_outline, color: AppColors.purple, onPressed: () => _exam(context, s)),
+      ],
     );
   }
 }
