@@ -16,6 +16,7 @@ class RootShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     return Scaffold(
+      backgroundColor: AppColors.background,
       extendBody: true,
       body: IndexedStack(
         index: s.tab,
@@ -26,7 +27,8 @@ class RootShell extends StatelessWidget {
         onTap: s.selectTab,
         activeColor: AppColors.blue,
         inactiveColor: AppColors.secondary,
-        backgroundColor: AppColors.card.withValues(alpha: 0.82),
+        backgroundColor: AppColors.card.withValues(alpha: 0.94),
+        border: Border(top: BorderSide(color: AppColors.separator.withValues(alpha: 0.6), width: 0.5)),
         iconSize: 26,
         items: const [
           BottomNavigationBarItem(icon: Icon(CupertinoIcons.house), activeIcon: Icon(CupertinoIcons.house_fill), label: '首页'),
