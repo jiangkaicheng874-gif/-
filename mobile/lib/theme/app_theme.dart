@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// iOS 风格配色（参考 Apple Human Interface Guidelines 系统色）
 class AppColors {
@@ -27,6 +28,17 @@ class AppText {
   static const caption = TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.3, color: AppColors.secondary);
 }
 
+/// 系统栏样式：状态栏透明、底部导航条跟随页面背景（避免出现黑边）
+const SystemUiOverlayStyle appOverlayStyle = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
+  systemNavigationBarColor: AppColors.background,
+  systemNavigationBarDividerColor: AppColors.background,
+  systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarContrastEnforced: false,
+);
+
 class AppTheme {
   static ThemeData light() {
     return ThemeData(
@@ -47,6 +59,7 @@ class AppTheme {
         centerTitle: true,
         titleTextStyle: AppText.headline,
         iconTheme: IconThemeData(color: AppColors.blue),
+        systemOverlayStyle: appOverlayStyle,
       ),
       pageTransitionsTheme: const PageTransitionsTheme(builders: {
         TargetPlatform.android: CupertinoPageTransitionsBuilder(),
