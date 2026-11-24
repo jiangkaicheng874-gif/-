@@ -8,7 +8,7 @@ import 'lessons_page.dart';
 import 'profile_page.dart';
 import 'reports_page.dart';
 
-/// 底部毛玻璃标签栏外壳
+/// 底部标签栏外壳
 class RootShell extends StatelessWidget {
   const RootShell({super.key});
 
@@ -27,7 +27,8 @@ class RootShell extends StatelessWidget {
         onTap: s.selectTab,
         activeColor: AppColors.blue,
         inactiveColor: AppColors.secondary,
-        backgroundColor: AppColors.card.withValues(alpha: 0.94),
+        // 必须不透明：半透明会启用 BackdropFilter，在 Android（Impeller）屏幕边缘会出现黑边
+        backgroundColor: AppColors.card,
         border: Border(top: BorderSide(color: AppColors.separator.withValues(alpha: 0.6), width: 0.5)),
         iconSize: 26,
         items: const [
