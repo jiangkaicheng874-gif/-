@@ -28,14 +28,16 @@ class AppText {
   static const caption = TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.3, color: AppColors.secondary);
 }
 
-/// 系统栏样式：状态栏与导航条都透明，由页面内容自己绘制到底部。
-/// Android 15 起系统会忽略导航条颜色并画一层黑色蒙层，只有全透明 + edge-to-edge 才不会出现黑边。
+/// 系统栏样式。
+/// 导航条给不透明白色而不是透明：部分国产系统（MIUI / HyperOS）手势导航会把透明导航条画成黑色，
+/// 直接给白色则无论系统是否忽略该设置，底部都不会出现黑条。
+/// 图标用深色，配合白色底才是清晰的手势条颜色。
 const SystemUiOverlayStyle appOverlayStyle = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
   statusBarIconBrightness: Brightness.dark,
   statusBarBrightness: Brightness.light,
-  systemNavigationBarColor: Colors.transparent,
-  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarColor: Colors.white,
+  systemNavigationBarDividerColor: Colors.white,
   systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarContrastEnforced: false,
 );

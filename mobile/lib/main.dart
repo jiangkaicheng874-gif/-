@@ -7,7 +7,7 @@ import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // 全面屏边缘到边缘：内容一直绘制到系统导航条下方，避免系统自己画出一条黑边
+  // 内容绘制到系统栏下方，系统栏本身用透明/白色，不让系统画黑底
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
   runApp(const BudongApp());
@@ -33,12 +33,16 @@ class _BudongAppState extends State<BudongApp> {
   Widget build(BuildContext context) {
     return AppScope(
       state: _state,
-      child: MaterialApp(
+      // 用 AnnotatedRegion 锁定系统栏样式，避免被子页面的默认样式覆盖成黑色导航条
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: appOverlayStyle,
+        child: MaterialApp(
         title: '不懂同学',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
-        builder: (context, child) => ColoredBox(color: AppColors.background, child: child ?? const SizedBox.shrink()),
-        home: const RootShell(),
+          builder: (context, child) => ColoredBox(color: AppColors.background, child: child ?? const SizedBox.shrink()),
+          home: const RootShell(),
+        ),
       ),
     );
   }
