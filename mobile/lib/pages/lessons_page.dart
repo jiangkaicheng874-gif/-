@@ -27,58 +27,65 @@ class LessonsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+
+    final flowCard = const SoftCard(
+      padding: EdgeInsets.symmetric(vertical: 18, horizontal: 8),
+      child: Row(children: [
+        Expanded(child: _Step(icon: CupertinoIcons.doc_text_fill, color: AppColors.teal, label: '智能备课')),
+        Icon(CupertinoIcons.chevron_forward, size: 14, color: AppColors.separator),
+        Expanded(child: _Step(icon: CupertinoIcons.mic_fill, color: AppColors.blue, label: '讲给小知')),
+        Icon(CupertinoIcons.chevron_forward, size: 14, color: AppColors.separator),
+        Expanded(child: _Step(icon: CupertinoIcons.chart_bar_alt_fill, color: AppColors.green, label: '学习报告')),
+      ]),
+    );
+
+    final activeBlock = s.sessionActive
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const SectionHeader('进行中'),
+            SoftCard(
+              onTap: () => openLesson(context),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Container(width: 8, height: 8, decoration: const BoxDecoration(color: AppColors.green, shape: BoxShape.circle)),
+                  const SizedBox(width: 8),
+                  Text('正在教授 ${s.point.title}', style: AppText.headline),
+                ]),
+                const SizedBox(height: 12),
+                SoftProgress(value: s.covered.length / demoConcepts.length, color: AppColors.green),
+                const SizedBox(height: 8),
+                Text('已讲清 ${s.covered.length}/${demoConcepts.length} 个要点 · 点按继续', style: AppText.footnote),
+              ]),
+            ),
+          ])
+        : const SizedBox.shrink();
+
+    final listHeader = const SectionHeader('概率论与数理统计');
+    final listGroup = InsetGroup(children: [
+      GroupRow(
+        leading: const IconTile(CupertinoIcons.function, color: AppColors.purple),
+        title: s.point.title,
+        subtitle: s.point.question,
+        trailing: Pill(s.sessionActive ? '继续' : '可教学', color: s.sessionActive ? AppColors.green : AppColors.blue),
+        onTap: () => openLesson(context),
+      ),
+      for (final (title, subject) in _upcoming)
+        GroupRow(
+          leading: const IconTile(CupertinoIcons.lock_fill, color: AppColors.secondary),
+          title: title,
+          subtitle: '$subject · 即将开放',
+          enabled: false,
+        ),
+    ]);
+    const note = Padding(
+      padding: EdgeInsets.fromLTRB(4, 10, 4, 0),
+      child: Text('原型阶段仅开放一个演示知识点，其余课程将陆续上线。', style: AppText.footnote),
+    );
+
     return LargeTitleScaffold(
       title: '授课',
-      children: [
-        const SoftCard(
-          padding: EdgeInsets.symmetric(vertical: 18, horizontal: 8),
-          child: Row(children: [
-            Expanded(child: _Step(icon: CupertinoIcons.doc_text_fill, color: AppColors.teal, label: '智能备课')),
-            Icon(CupertinoIcons.chevron_forward, size: 14, color: AppColors.separator),
-            Expanded(child: _Step(icon: CupertinoIcons.mic_fill, color: AppColors.blue, label: '讲给小知')),
-            Icon(CupertinoIcons.chevron_forward, size: 14, color: AppColors.separator),
-            Expanded(child: _Step(icon: CupertinoIcons.chart_bar_alt_fill, color: AppColors.green, label: '学习报告')),
-          ]),
-        ),
-        if (s.sessionActive) ...[
-          const SectionHeader('进行中'),
-          SoftCard(
-            onTap: () => openLesson(context),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Container(width: 8, height: 8, decoration: const BoxDecoration(color: AppColors.green, shape: BoxShape.circle)),
-                const SizedBox(width: 8),
-                Text('正在教授 ${s.point.title}', style: AppText.headline),
-              ]),
-              const SizedBox(height: 12),
-              SoftProgress(value: s.covered.length / demoConcepts.length, color: AppColors.green),
-              const SizedBox(height: 8),
-              Text('已讲清 ${s.covered.length}/${demoConcepts.length} 个要点 · 点按继续', style: AppText.footnote),
-            ]),
-          ),
-        ],
-        const SectionHeader('概率论与数理统计'),
-        InsetGroup(children: [
-          GroupRow(
-            leading: const IconTile(CupertinoIcons.function, color: AppColors.purple),
-            title: s.point.title,
-            subtitle: s.point.question,
-            trailing: Pill(s.sessionActive ? '继续' : '可教学', color: s.sessionActive ? AppColors.green : AppColors.blue),
-            onTap: () => openLesson(context),
-          ),
-          for (final (title, subject) in _upcoming)
-            GroupRow(
-              leading: const IconTile(CupertinoIcons.lock_fill, color: AppColors.secondary),
-              title: title,
-              subtitle: '$subject · 即将开放',
-              enabled: false,
-            ),
-        ]),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(4, 10, 4, 0),
-          child: Text('原型阶段仅开放一个演示知识点，其余课程将陆续上线。', style: AppText.footnote),
-        ),
-      ],
+      wideLeft: [flowCard, if (s.sessionActive) activeBlock],
+      wideRight: [listHeader, listGroup, note],
+      children: [flowCard, if (s.sessionActive) activeBlock, listHeader, listGroup, note],
     );
   }
 }

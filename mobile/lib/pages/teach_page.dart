@@ -123,14 +123,19 @@ class _TeachPageState extends State<TeachPage> {
           Expanded(
             child: GestureDetector(
               onTap: () => FocusScope.of(context).unfocus(),
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                itemCount: pending.length + (_thinking ? 1 : 0),
-                itemBuilder: (_, i) {
-                  if (i >= pending.length) return const _Bubble(role: Role.student, text: '小知正在思考…', faded: true);
-                  return _Bubble(role: pending[i].role, text: pending[i].text);
-                },
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 820),
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    itemCount: pending.length + (_thinking ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i >= pending.length) return const _Bubble(role: Role.student, text: '小知正在思考…', faded: true);
+                      return _Bubble(role: pending[i].role, text: pending[i].text);
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -217,7 +222,7 @@ class _Bubble extends StatelessWidget {
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width.clamp(0.0, 640.0) * 0.78),
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(

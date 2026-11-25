@@ -66,33 +66,97 @@ class SoftCard extends StatelessWidget {
   }
 }
 
-/// iOS 大标题页面骨架（可折叠大标题 + 毛玻璃导航栏）
+/// 宽屏断点：平板 / 横向大屏使用双栏布局
+const double kWideBreakpoint = 760;
+
+/// iOS 风格页面骨架：窄屏单列大标题，宽屏（平板）自动排成双栏
 class LargeTitleScaffold extends StatelessWidget {
-  const LargeTitleScaffold({super.key, required this.title, required this.children, this.trailing});
+  const LargeTitleScaffold({
+    super.key,
+    required this.title,
+    required this.children,
+    this.trailing,
+    this.wideLeft,
+    this.wideRight,
+  });
 
   final String title;
   final List<Widget> children;
   final Widget? trailing;
 
+  /// 平板双栏布局的左栏 / 右栏内容
+  final List<Widget>? wideLeft;
+  final List<Widget>? wideRight;
+
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final wide = MediaQuery.sizeOf(context).width >= kWideBreakpoint && wideLeft != null && wideRight != null;
+
+    final navBar = CupertinoSliverNavigationBar(
+      largeTitle: Text(title),
+      trailing: trailing,
+      transitionBetweenRoutes: false,
+      backgroundColor: AppColors.background.withValues(alpha: 0.85),
+      border: null,
+    );
+
+    if (!wide) {
+      return Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            navBar,
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, bottom + 24),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  for (var i = 0; i < children.length; i++) FadeSlideIn(index: i, child: children[i]),
+                ]),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget column(List<Widget> items, int offset) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < items.length; i++) FadeSlideIn(index: i + offset, child: items[i]),
+          ],
+        );
+
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          CupertinoSliverNavigationBar(
-            largeTitle: Text(title),
-            trailing: trailing,
-            transitionBetweenRoutes: false,
-            backgroundColor: AppColors.background.withValues(alpha: 0.85),
-            border: null,
+          // 平板直接用固定大标题栏，避免折叠导航栏在宽屏下塌成小标题
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(24, MediaQuery.paddingOf(context).top + 16, 24, 6),
+              child: Row(
+                children: [
+                  Expanded(child: Text(title, style: AppText.largeTitle.copyWith(fontSize: 32))),
+                  if (trailing != null) trailing!,
+                ],
+              ),
+            ),
           ),
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, 4, 20, bottom + 24),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                for (var i = 0; i < children.length; i++) FadeSlideIn(index: i, child: children[i]),
-              ]),
+          SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1080),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 8, 24, bottom + 24),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 5, child: column(wideLeft!, 0)),
+                      const SizedBox(width: 22),
+                      Expanded(flex: 4, child: column(wideRight!, 8)),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],

@@ -15,11 +15,8 @@ class ReportsPage extends StatelessWidget {
     final s = AppScope.of(context);
     final hasLatest = !s.sessionActive && s.messages.isNotEmpty;
     final ratio = s.covered.length / demoConcepts.length;
-    return LargeTitleScaffold(
-      title: '报告',
-      children: [
-        if (hasLatest)
-          SoftCard(
+    final latestCard = hasLatest
+        ? SoftCard(
             onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ReportPage())),
             padding: const EdgeInsets.all(20),
             child: Row(children: [
@@ -44,8 +41,7 @@ class ReportsPage extends StatelessWidget {
               const Icon(CupertinoIcons.chevron_forward, size: 16, color: Color(0xFFC4C4C7)),
             ]),
           )
-        else
-          SoftCard(
+        : SoftCard(
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
             child: Column(children: [
               const IconTile(CupertinoIcons.chart_bar_alt_fill, color: AppColors.green, size: 56),
@@ -56,18 +52,24 @@ class ReportsPage extends StatelessWidget {
               const SizedBox(height: 18),
               PrimaryButton(label: '去授课', icon: CupertinoIcons.book_fill, onPressed: () => s.selectTab(1)),
             ]),
-          ),
-        const SectionHeader('历史记录'),
-        InsetGroup(children: [
-          for (final r in s.history)
-            GroupRow(
-              leading: IconTile(CupertinoIcons.doc_chart_fill, color: r.covered == r.total ? AppColors.green : AppColors.orange),
-              title: r.title,
-              subtitle: '${r.date} · 提示 ${r.hintsUsed} 次',
-              trailing: Text('${r.covered}/${r.total}', style: AppText.callout.copyWith(color: AppColors.secondary)),
-            ),
-        ]),
-      ],
+          );
+
+    final historyHeader = const SectionHeader('历史记录');
+    final historyGroup = InsetGroup(children: [
+      for (final r in s.history)
+        GroupRow(
+          leading: IconTile(CupertinoIcons.doc_chart_fill, color: r.covered == r.total ? AppColors.green : AppColors.orange),
+          title: r.title,
+          subtitle: '${r.date} · 提示 ${r.hintsUsed} 次',
+          trailing: Text('${r.covered}/${r.total}', style: AppText.callout.copyWith(color: AppColors.secondary)),
+        ),
+    ]);
+
+    return LargeTitleScaffold(
+      title: '报告',
+      wideLeft: [latestCard],
+      wideRight: [historyHeader, historyGroup],
+      children: [latestCard, historyHeader, historyGroup],
     );
   }
 }
