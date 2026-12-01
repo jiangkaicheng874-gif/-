@@ -36,7 +36,10 @@ def write_transaction():
 
 
 def initialize():
-    schema = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8')
+    schema = '\n'.join(
+        Path(__file__).with_name(filename).read_text(encoding='utf-8')
+        for filename in ('schema.sql', 'week2.sql')
+    )
     db = get_db()
     db.execute('PRAGMA journal_mode = WAL')
     db.executescript('BEGIN IMMEDIATE;\n' + schema + '\nCOMMIT;')

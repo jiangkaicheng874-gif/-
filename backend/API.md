@@ -1,5 +1,7 @@
 # 第一周联调接口
 
+测验、学情报告、对照实验和智能体接入见 [第二周联调接口](WEEK2_API.md)。
+
 以 `http://127.0.0.1:8000/api/v1` 为例。请求和响应使用 UTF-8 JSON。传入 JSON 时设置 `Content-Type: application/json`。登录后在受保护的接口上发送 `Authorization: Bearer <access_token>`。
 
 ```json
@@ -33,7 +35,7 @@
 | `GET /assignments/{assignment_id}` | 班内学生、任课教师 | 返回作业详情 |
 | `GET /assignments/{assignment_id}/progress` | 任课教师 | 返回 `{student_id, display_name, plan_updated_at, status}` 列表。按阶段输出 `not_started`、`plan_saved`、`in_progress`、`completed` |
 
-课程、班级、作业的查询范围由任课关系和学生班级成员关系确定。教师进度的 `completed` 表示该学生至少结束过一次讲题会话。`due_at` 用于显示截止时间，可传 `2026-12-07T22:00:00+08:00`；第一周接口保存并返回该值。
+课程、班级、作业的查询范围由任课关系和学生班级成员关系确定。教师进度的 `completed` 表示讲题组学生至少结束过一次讲题会话，或常规组学生已提交常规作业。`due_at` 用于显示截止时间，可传 `2026-12-07T22:00:00+08:00`；第一周接口保存并返回该值。
 
 ```json
 {
@@ -62,7 +64,7 @@
 | `GET /assignments/{assignment_id}/lesson-plan` | 返回 `{assignment_id, student_id, content, updated_at}`，首次保存前返回 `null` |
 | `PUT /assignments/{assignment_id}/lesson-plan` | 传 `{content}`，覆盖并返回教案。允许空字符串，最多 8000 字符 |
 | `GET /assignments/{assignment_id}/sessions` | 返回本人在该作业的会话列表，最新会话排在最前 |
-| `POST /assignments/{assignment_id}/sessions` | 传 `{basis}`，默认为 `normal`，可取 `weak`、`normal`、`strong`。`201` 表示新建并写入开场白，`200` 表示继续已有会话 |
+| `POST /assignments/{assignment_id}/sessions` | 可传 `{basis}`，省略请求体时默认为 `normal`，可取 `weak`、`normal`、`strong`。`201` 表示新建并写入开场白，`200` 表示继续已有会话 |
 | `GET /sessions/{session_id}` | 返回会话详情 |
 | `POST /sessions/{session_id}/finish` | 无需请求体，将会话标为完成并返回详情，可重复调用 |
 | `GET /sessions/{session_id}/messages` | 返回按消息 ID 升序排列的历史，包括开场白和提示 |

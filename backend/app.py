@@ -13,7 +13,7 @@ from werkzeug.routing import IntegerConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import get_db, initialize, register, utc_now, write_transaction
-from tutor import TutorUnavailable, mock_reply, model_reply, teaching_hint
+from tutor import TutorUnavailable, agent_reply, mock_reply, model_reply, teaching_hint
 
 
 api = Blueprint('api', __name__, url_prefix='/api/v1')
@@ -35,7 +35,9 @@ def response(data, status=200):
     return {'data': data}, status
 
 
-def json_body():
+def json_body(*, allow_empty=False):
+    if allow_empty and not request.get_data():
+        return {}
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         raise ApiError(400, 'invalid_request', '请求体必须是 JSON 对象。')
@@ -320,24 +322,45 @@ def assignment_progress(assignment_id):
     assignment = visible_assignment(assignment_id)
     return response(rows(
         '''SELECT u.id AS student_id, u.display_name, p.updated_at AS plan_updated_at,
-                  CASE WHEN EXISTS (SELECT 1 FROM teaching_sessions s
+                  CASE WHEN r.completed_at IS NOT NULL OR EXISTS (SELECT 1 FROM teaching_sessions s
                                    WHERE s.student_id = u.id AND s.assignment_id = ? AND s.ended_at IS NOT NULL)
                           THEN 'completed'
-                       WHEN EXISTS (SELECT 1 FROM teaching_sessions s WHERE s.student_id = u.id AND s.assignment_id = ?)
+                       WHEN r.started_at IS NOT NULL OR EXISTS (SELECT 1 FROM teaching_sessions s
+                                    WHERE s.student_id = u.id AND s.assignment_id = ?)
                           THEN 'in_progress'
                        WHEN p.updated_at IS NOT NULL THEN 'plan_saved'
                        ELSE 'not_started' END AS status
            FROM enrollments e JOIN users u ON u.id = e.student_id
            LEFT JOIN lesson_plans p ON p.student_id = u.id AND p.assignment_id = ?
+           LEFT JOIN regular_work r ON r.student_id = u.id AND r.assignment_id = ?
            WHERE e.class_id = ? ORDER BY u.id''',
-        (assignment_id, assignment_id, assignment_id, assignment['class_id']),
+        (assignment_id, assignment_id, assignment_id, assignment_id, assignment['class_id']),
     ))
+
+
+def learning_mode(assignment_id, student_id):
+    group = get_db().execute(
+        '''SELECT g.mode FROM assignment_experiments e LEFT JOIN experiment_groups g
+           ON g.assignment_id = e.assignment_id AND g.student_id = ? WHERE e.assignment_id = ?''',
+        (student_id, assignment_id),
+    ).fetchone()
+    return 'teaching' if group is None else group['mode']
+
+
+def require_mode(assignment_id, student_id, expected=None):
+    mode = learning_mode(assignment_id, student_id)
+    if mode is None:
+        raise ApiError(409, 'group_not_assigned', '教师尚未为你设置实验分组。')
+    if expected is not None and mode != expected:
+        raise ApiError(409, 'wrong_learning_mode', '当前学习模式不支持此操作。')
+    return mode
 
 
 @api.get('/assignments/<id:assignment_id>/lesson-plan')
 @authenticated('student')
 def lesson_plan(assignment_id):
     visible_assignment(assignment_id)
+    require_mode(assignment_id, g.user['id'], 'teaching')
     row = get_db().execute(
         'SELECT * FROM lesson_plans WHERE assignment_id = ? AND student_id = ?', (assignment_id, g.user['id']),
     ).fetchone()
@@ -350,11 +373,13 @@ def save_lesson_plan(assignment_id):
     visible_assignment(assignment_id)
     content = field(json_body(), 'content', 8000, allow_empty=True, trim=False)
     fields = (assignment_id, g.user['id'], content, utc_now())
-    get_db().execute(
-        '''INSERT INTO lesson_plans VALUES (?, ?, ?, ?)
-           ON CONFLICT (assignment_id, student_id) DO UPDATE
-           SET content = excluded.content, updated_at = excluded.updated_at''', fields,
-    )
+    with write_transaction() as db:
+        require_mode(assignment_id, g.user['id'], 'teaching')
+        db.execute(
+            '''INSERT INTO lesson_plans VALUES (?, ?, ?, ?)
+               ON CONFLICT (assignment_id, student_id) DO UPDATE
+               SET content = excluded.content, updated_at = excluded.updated_at''', fields,
+        )
     return response(dict(zip(('assignment_id', 'student_id', 'content', 'updated_at'), fields)))
 
 
@@ -388,11 +413,12 @@ def list_sessions(assignment_id):
 @authenticated('student')
 def start_session(assignment_id):
     assignment = visible_assignment(assignment_id)
-    basis = field(json_body(), 'basis', 6, default='normal')
+    basis = field(json_body(allow_empty=True), 'basis', 6, default='normal')
     if basis not in {'weak', 'normal', 'strong'}:
         raise ApiError(400, 'invalid_request', 'basis 必须是 weak、normal 或 strong。')
     now = utc_now()
     with write_transaction() as db:
+        require_mode(assignment_id, g.user['id'], 'teaching')
         existing = db.execute(
             '''SELECT * FROM teaching_sessions
                WHERE assignment_id = ? AND student_id = ? AND ended_at IS NULL''',
@@ -475,14 +501,20 @@ def send_explanation(session_id):
     assignment = visible_assignment(session['assignment_id'])
     history = session_messages(session_id)
     config = current_app.config
-    source = 'model' if config['AI_MODE'] == 'model' else 'mock'
+    mode = config['AI_MODE']
+    source = 'mock' if mode == 'mock' else 'model'
     try:
-        if source == 'model':
+        if mode == 'agent':
+            reply = agent_reply(config, assignment, session, history, request_id, explanation)
+        elif mode == 'model':
             reply = model_reply(config, assignment, session['basis'], history, explanation)
         else:
             reply = mock_reply(assignment, history, explanation)
     except TutorUnavailable:
-        raise ApiError(502, 'tutor_unavailable', '讲题模型暂时不可用，请重试。') from None
+        saved = previous_turn(session_id, request_id, explanation)
+        if saved:
+            return response(saved)
+        raise ApiError(502, 'tutor_unavailable', '讲题服务暂时不可用，请重试。') from None
 
     with write_transaction() as db:
         saved = previous_turn(session_id, request_id, explanation)
@@ -524,20 +556,25 @@ def create_app(config=None):
         AI_CHAT_URL=os.getenv('AI_CHAT_URL', ''),
         AI_API_KEY=os.getenv('AI_API_KEY', ''),
         AI_MODEL=os.getenv('AI_MODEL', ''),
+        AI_AGENT_URL=os.getenv('AI_AGENT_URL', ''),
+        AI_AGENT_API_KEY=os.getenv('AI_AGENT_API_KEY', ''),
         CORS_ORIGINS={item.strip() for item in os.getenv('APP_CORS_ORIGINS', '').split(',') if item.strip()},
         MAX_CONTENT_LENGTH=64 * 1024,
     )
     if config:
         app.config.update(config)
     app.json.ensure_ascii = False
-    if app.config['AI_MODE'] not in {'mock', 'model'}:
-        raise ValueError('AI_MODE must be mock or model.')
-    if app.config['AI_MODE'] == 'model':
-        url = urlsplit(app.config['AI_CHAT_URL'])
+    mode = app.config['AI_MODE']
+    if mode not in {'mock', 'model', 'agent'}:
+        raise ValueError('AI_MODE must be mock, model or agent.')
+    if mode == 'model' and not app.config['AI_MODEL']:
+        raise ValueError('Model mode requires AI_MODEL.')
+    if mode != 'mock':
+        url_key, secret_key = ('AI_AGENT_URL', 'AI_AGENT_API_KEY') if mode == 'agent' else ('AI_CHAT_URL', 'AI_API_KEY')
+        url = urlsplit(app.config[url_key])
         secure_url = url.scheme == 'https' or (url.scheme == 'http' and url.hostname in {'localhost', '127.0.0.1', '::1'})
-        if (not secure_url or not url.hostname or url.username or url.password
-                or not app.config['AI_API_KEY'] or not app.config['AI_MODEL']):
-            raise ValueError('Model mode requires AI_CHAT_URL (HTTPS or local HTTP), AI_MODEL and AI_API_KEY.')
+        if not secure_url or not url.hostname or url.username or url.password or not app.config[secret_key]:
+            raise ValueError(f'{mode} mode requires {url_key} (HTTPS or local HTTP) and {secret_key}.')
 
     @app.errorhandler(ApiError)
     def api_error(error):
@@ -564,7 +601,10 @@ def create_app(config=None):
                 result.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, OPTIONS'
         return result
 
+    from learning import learning_api
+
     app.register_blueprint(api)
+    app.register_blueprint(learning_api)
     register(app)
     with app.app_context():
         initialize()
