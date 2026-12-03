@@ -34,11 +34,19 @@ class AppState extends ChangeNotifier {
   int hintLevel = 0;
   int hintsUsed = 0;
   bool sessionActive = false;
+
+  /// 本次讲题开始时间与上一次讲题时长（分钟），用于首页「今日教学」
+  DateTime? sessionStartedAt;
+  int lastSessionMinutes = 0;
   bool studentTyping = false;
   int? userTestScore;
   final List<String> flaggedMisconceptions = [];
 
   int get level => exp ~/ 100 + 1;
+
+  /// 讲题进行中已用时（分钟）
+  int get sessionElapsedMinutes =>
+      sessionStartedAt == null ? 0 : DateTime.now().difference(sessionStartedAt!).inMinutes;
   double get levelProgress => (exp % 100) / 100;
   double get averageMastery => mastery.values.fold(0.0, (a, b) => a + b) / mastery.length;
   bool get allCovered => covered.length == demoConcepts.length;
@@ -71,6 +79,7 @@ class AppState extends ChangeNotifier {
     hintsUsed = 0;
     userTestScore = null;
     sessionActive = true;
+    sessionStartedAt = DateTime.now();
     messages.add(ChatMessage(Role.student, '老师好！今天想听你讲：${point.question} 我先听你讲，不懂的我会问你哦。'));
     notifyListeners();
   }
@@ -134,6 +143,11 @@ class AppState extends ChangeNotifier {
   void endSession() {
     if (!sessionActive) return;
     sessionActive = false;
+    final started = sessionStartedAt;
+    if (started != null) {
+      lastSessionMinutes = DateTime.now().difference(started).inMinutes;
+      sessionStartedAt = null;
+    }
     for (final c in demoConcepts) {
       if (!covered.contains(c.key)) {
         final q = c.followUp;

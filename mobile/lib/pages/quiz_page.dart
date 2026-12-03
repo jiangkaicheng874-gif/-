@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -33,6 +34,7 @@ class _QuizPageState extends State<QuizPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final nickname = AiProfileScope.of(context).nickname;
     final correct = _picked.entries.where((e) => _questions[e.key].answer == e.value).length;
     return Scaffold(
       appBar: AppBar(title: const Text('独立测试')),
@@ -40,7 +42,7 @@ class _QuizPageState extends State<QuizPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
           children: [
-            const Text('本测试只评估你自己，结果不会影响小知。', style: AppText.footnote),
+            Text('本测试只评估你自己，结果不会影响$nickname。', style: AppText.footnote),
             for (var i = 0; i < _questions.length; i++) ...[
               SectionHeader('第 ${i + 1} 题'),
               SoftCard(

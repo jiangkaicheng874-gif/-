@@ -1,30 +1,66 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/floating_xiaozhi.dart';
+import '../widgets/nickname_sheet.dart';
+import '../widgets/xiaozhi.dart';
 import 'home_page.dart';
 import 'lessons_page.dart';
 import 'profile_page.dart';
 import 'reports_page.dart';
 
 /// 导航外壳：窄屏（手机）用底部标签栏，宽屏（平板）用左侧边栏 + 双栏内容
-class RootShell extends StatelessWidget {
+class RootShell extends StatefulWidget {
   const RootShell({super.key});
 
-  static const _tabs = [
+  @override
+  State<RootShell> createState() => _RootShellState();
+}
+
+class _RootShellState extends State<RootShell> {
+  static const List<(IconData, IconData, String)> _tabMeta = [
     (CupertinoIcons.house, CupertinoIcons.house_fill, '首页'),
     (CupertinoIcons.book, CupertinoIcons.book_fill, '授课'),
     (CupertinoIcons.chart_bar, CupertinoIcons.chart_bar_fill, '报告'),
     (CupertinoIcons.person_crop_circle, CupertinoIcons.person_crop_circle_fill, '小知'),
   ];
 
-  static const _pages = [HomePage(), LessonsPage(), ReportsPage(), ProfilePage()];
+  static const List<Widget> _pages = [HomePage(), LessonsPage(), ReportsPage(), ProfilePage()];
+
+  @override
+  void initState() {
+    super.initState();
+    // 登录后第一次进主界面，问一次昵称
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAskNickname());
+  }
+
+  Future<void> _maybeAskNickname() async {
+    if (!mounted) return;
+    var profile = AiProfileScope.of(context);
+    if (!profile.loaded) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (!mounted) return;
+      profile = AiProfileScope.of(context);
+    }
+    if (!profile.needsNaming) return;
+    await showNicknameSheet(context);
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final nickname = AiProfileScope.of(context).nickname;
+    final tabs = <(IconData, IconData, String)>[
+      _tabMeta[0],
+      _tabMeta[1],
+      _tabMeta[2],
+      (_tabMeta[3].$1, _tabMeta[3].$2, nickname),
+    ];
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= kWideBreakpoint;
@@ -32,7 +68,13 @@ class RootShell extends StatelessWidget {
           return Scaffold(
             backgroundColor: AppColors.background,
             extendBody: true,
-            body: IndexedStack(index: s.tab, children: _pages),
+            body: Stack(
+              children: [
+                IndexedStack(index: s.tab, children: _pages),
+                // 悬浮的 AI 同学：跨 tab 常驻
+                FloatingXiaozhi(bottom: 88, onTap: () => s.selectTab(3)),
+              ],
+            ),
             bottomNavigationBar: CupertinoTabBar(
               currentIndex: s.tab,
               onTap: s.selectTab,
@@ -43,7 +85,7 @@ class RootShell extends StatelessWidget {
               border: Border(top: BorderSide(color: AppColors.separator.withValues(alpha: 0.6), width: 0.5)),
               iconSize: 26,
               items: [
-                for (final (icon, activeIcon, label) in _tabs)
+                for (final (icon, activeIcon, label) in tabs)
                   BottomNavigationBarItem(icon: Icon(icon), activeIcon: Icon(activeIcon), label: label),
               ],
             ),
@@ -54,8 +96,15 @@ class RootShell extends StatelessWidget {
           backgroundColor: AppColors.background,
           body: Row(
             children: [
-              _Sidebar(selected: s.tab, onSelect: s.selectTab),
-              Expanded(child: IndexedStack(index: s.tab, children: _pages)),
+              _Sidebar(selected: s.tab, onSelect: s.selectTab, tabs: tabs),
+              Expanded(
+                child: Stack(
+                  children: [
+                    IndexedStack(index: s.tab, children: _pages),
+                    FloatingXiaozhi(bottom: 20, onTap: () => s.selectTab(3)),
+                  ],
+                ),
+              ),
             ],
           ),
         );
@@ -66,14 +115,16 @@ class RootShell extends StatelessWidget {
 
 /// 平板侧边栏：类似 iPadOS 的竖向导航
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.selected, required this.onSelect});
+  const _Sidebar({required this.selected, required this.onSelect, required this.tabs});
 
   final int selected;
   final ValueChanged<int> onSelect;
+  final List<(IconData, IconData, String)> tabs;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final profile = AiProfileScope.of(context);
     return Container(
       width: 252,
       decoration: const BoxDecoration(
@@ -94,11 +145,11 @@ class _Sidebar extends StatelessWidget {
                 padding: EdgeInsets.fromLTRB(8, 0, 8, 18),
                 child: Text('AI 主动学习系统', style: AppText.footnote),
               ),
-              for (var i = 0; i < RootShell._tabs.length; i++)
+              for (var i = 0; i < tabs.length; i++)
                 _SidebarItem(
-                  icon: RootShell._tabs[i].$1,
-                  activeIcon: RootShell._tabs[i].$2,
-                  label: RootShell._tabs[i].$3,
+                  icon: tabs[i].$1,
+                  activeIcon: tabs[i].$2,
+                  label: tabs[i].$3,
                   selected: selected == i,
                   onTap: () => onSelect(i),
                 ),
@@ -108,11 +159,11 @@ class _Sidebar extends StatelessWidget {
                 color: AppColors.background,
                 padding: const EdgeInsets.all(14),
                 child: Row(children: [
-                  const StudentAvatar(size: 42),
+                  XiaozhiAvatar(size: 42),
                   const SizedBox(width: 11),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(s.studentName, style: AppText.headline.copyWith(fontSize: 16)),
+                      Text(profile.nickname, style: AppText.headline.copyWith(fontSize: 16)),
                       const SizedBox(height: 2),
                       Text('Lv.${s.level} · ${(s.averageMastery * 100).round()}% 掌握', style: AppText.caption),
                     ]),
@@ -122,7 +173,7 @@ class _Sidebar extends StatelessWidget {
               const SizedBox(height: 12),
               const Padding(
                 padding: EdgeInsets.only(left: 8),
-                child: Text('原型版 v0.3.0', style: AppText.caption),
+                child: Text('原型版 v0.4.0', style: AppText.caption),
               ),
             ],
           ),

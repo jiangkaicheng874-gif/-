@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
 import '../models/models.dart';
+import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'report_page.dart';
@@ -60,11 +61,12 @@ class _TeachPageState extends State<TeachPage> {
   }
 
   Future<void> _confirmFinish(AppState s) async {
+    final nickname = AiProfileScope.of(context).nickname;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('结束本次教学？'),
-        content: Text(s.allCovered ? '小知已经学会了全部要点。' : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
+        content: Text(s.allCovered ? '$nickname已经学会了全部要点。' : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('继续讲')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('结束并查看报告')),
@@ -77,12 +79,13 @@ class _TeachPageState extends State<TeachPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final nickname = AiProfileScope.of(context).nickname;
     final pending = <ChatMessage>[...s.messages];
     return Scaffold(
       appBar: AppBar(
         title: Column(
           children: [
-            const Text('教授 小知'),
+            Text('教授 $nickname'),
             Text('已讲清 ${s.covered.length}/${demoConcepts.length} 个要点', style: AppText.caption),
           ],
         ),
@@ -131,7 +134,7 @@ class _TeachPageState extends State<TeachPage> {
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     itemCount: pending.length + (_thinking ? 1 : 0),
                     itemBuilder: (_, i) {
-                      if (i >= pending.length) return const _Bubble(role: Role.student, text: '小知正在思考…', faded: true);
+                      if (i >= pending.length) return _Bubble(role: Role.student, text: '$nickname正在思考…', faded: true);
                       return _Bubble(role: pending[i].role, text: pending[i].text);
                     },
                   ),
@@ -176,7 +179,7 @@ class _TeachPageState extends State<TeachPage> {
                           maxLines: 5,
                           style: AppText.callout,
                           textInputAction: TextInputAction.newline,
-                          decoration: const InputDecoration(border: InputBorder.none, hintText: '给小知讲讲…'),
+                          decoration: InputDecoration(border: InputBorder.none, hintText: '给$nickname讲讲…'),
                         ),
                       ),
                     ),

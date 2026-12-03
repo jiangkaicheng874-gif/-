@@ -1,7 +1,7 @@
 name: budong_tongxue
 description: 不懂同学——AI主动学习系统（Android 客户端原型）
 publish_to: 'none'
-version: 0.3.0+7
+version: 0.4.0+8
 
 environment:
   sdk: ^3.5.0
@@ -10,6 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
@@ -18,3 +20,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -12,6 +13,7 @@ class ReportPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final nickname = AiProfileScope.of(context).nickname;
     final ratio = s.covered.length / demoConcepts.length;
     final feedback = ratio == 1
         ? (s.hintsUsed <= 2 ? '讲解完整、逻辑清晰，几乎没有依赖提示，非常棒。' : '要点全部覆盖，但较依赖提示，建议不看资料再讲一遍。')
@@ -78,7 +80,7 @@ class ReportPage extends StatelessWidget {
             SoftCard(
               color: AppColors.blue.withValues(alpha: 0.08),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('小知学会了，不代表你学会了', style: AppText.headline),
+                Text('$nickname学会了，不代表你学会了', style: AppText.headline),
                 const SizedBox(height: 4),
                 Text(
                   s.userTestScore == null ? '独立测试只考你本人，不提供任何提示。' : '你的独立测试得分：${s.userTestScore} 分',
@@ -98,7 +100,7 @@ class ReportPage extends StatelessWidget {
                 s.selectTab(3);
                 Navigator.popUntil(context, (r) => r.isFirst);
               },
-              child: const Text('查看小知的档案'),
+              child: Text('查看$nickname的档案'),
             ),
           ],
         ),

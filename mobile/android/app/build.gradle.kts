@@ -7,7 +7,10 @@ plugins {
 android {
     namespace = "com.budong.budong_tongxue"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // 本工程没有 C++ 代码，不需要 NDK。
+    // 声明 ndkVersion 会触发 AGP 定位 NDK，而本机 SDK 里的 NDK 目录是残缺的（缺 source.properties），
+    // 会直接报 [CXX1101] 导致构建失败，因此这里不声明。
+    // ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

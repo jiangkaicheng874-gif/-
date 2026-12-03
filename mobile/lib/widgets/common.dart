@@ -78,11 +78,19 @@ class LargeTitleScaffold extends StatelessWidget {
     this.trailing,
     this.wideLeft,
     this.wideRight,
+    this.maxContentWidth,
+    this.wideSingleColumn = false,
   });
 
   final String title;
   final List<Widget> children;
   final Widget? trailing;
+
+  /// 窄屏（单列）时内容的最大宽度；为空则铺满
+  final double? maxContentWidth;
+
+  /// 宽屏也用单列（但标题与内容对齐到同一条边），适合内容块较少的页面
+  final bool wideSingleColumn;
 
   /// 平板双栏布局的左栏 / 右栏内容
   final List<Widget>? wideLeft;
@@ -91,7 +99,8 @@ class LargeTitleScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
-    final wide = MediaQuery.sizeOf(context).width >= kWideBreakpoint && wideLeft != null && wideRight != null;
+    final isWideScreen = MediaQuery.sizeOf(context).width >= kWideBreakpoint;
+    final wide = isWideScreen && wideLeft != null && wideRight != null;
 
     final navBar = CupertinoSliverNavigationBar(
       largeTitle: Text(title),
@@ -101,17 +110,68 @@ class LargeTitleScaffold extends StatelessWidget {
       border: null,
     );
 
+    if (isWideScreen && wideSingleColumn) {
+      // 宽屏单列：标题与内容共用同一条内容线，避免标题贴左、内容缩中间
+      final maxWidth = maxContentWidth ?? 1080;
+      return Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(24, MediaQuery.paddingOf(context).top + 18, 24, 8),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(title, style: AppText.largeTitle.copyWith(fontSize: 32))),
+                        if (trailing != null) trailing!,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(24, 8, 24, bottom + 28),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < children.length; i++) FadeSlideIn(index: i, child: children[i]),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (!wide) {
       return Scaffold(
         body: CustomScrollView(
           slivers: [
             navBar,
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(20, 4, 20, bottom + 24),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  for (var i = 0; i < children.length; i++) FadeSlideIn(index: i, child: children[i]),
-                ]),
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxContentWidth ?? double.infinity),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(20, 4, 20, bottom + 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < children.length; i++) FadeSlideIn(index: i, child: children[i]),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
