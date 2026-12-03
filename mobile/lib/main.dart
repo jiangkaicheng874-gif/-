@@ -1,8 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'data/teaching_api.dart';
 import 'pages/root_shell.dart';
+import 'pages/server_connection_page.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 
@@ -25,7 +29,8 @@ class BudongApp extends StatefulWidget {
 
 class _BudongAppState extends State<BudongApp> {
   static const _url = String.fromEnvironment('TEACHING_API_BASE_URL');
-  late final AppState _state = AppState(
+  String? _connectedUrl;
+  late AppState _state = AppState(
     api: widget.api ?? (_url.isEmpty ? null : TeachingApi(_url)),
   );
 
@@ -43,11 +48,32 @@ class _BudongAppState extends State<BudongApp> {
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: appOverlayStyle,
         child: MaterialApp(
-        title: '不懂同学',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-          builder: (context, child) => ColoredBox(color: AppColors.background, child: child ?? const SizedBox.shrink()),
-          home: const RootShell(),
+          title: '不懂同学',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          builder: (context, child) => ColoredBox(
+              color: AppColors.background,
+              child: child ?? const SizedBox.shrink()),
+          home: widget.api == null &&
+                  Platform.isAndroid &&
+                  kDebugMode &&
+                  _url.isEmpty
+              ? Builder(
+                  builder: (context) => ServerConnectionPage(onConnect: (uri) {
+                        final url = uri.toString();
+                        if (_connectedUrl != url) {
+                          final previous = _state;
+                          setState(() {
+                            _connectedUrl = url;
+                            _state = AppState(api: TeachingApi(url));
+                          });
+                          WidgetsBinding.instance
+                              .addPostFrameCallback((_) => previous.dispose());
+                        }
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                            builder: (_) => const RootShell()));
+                      }))
+              : const RootShell(),
         ),
       ),
     );

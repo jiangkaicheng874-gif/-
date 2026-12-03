@@ -18,22 +18,29 @@ chmod 600 agent/.env
 ./scripts/tablet-services.sh
 ```
 
-脚本自动读取 Mac 的 en0 IPv4 地址，在该地址的 8000 端口启动 Flask，关闭调试器和重载。Agent 只监听 127.0.0.1:8001，两个服务之间使用每次启动重新生成的凭据。在其他 Wi-Fi 接口上，可指定 `TABLET_HOST` 为对应接口的 IPv4 地址。脚本使用独立的 `backend/instance/tablet.sqlite3`，首次启动会填入演示账号和作业。保持 Mac 唤醒；在启动终端按 Ctrl+C 可同时停止服务。
+脚本自动读取 Mac 的 en0 IPv4 地址，在该地址的 8000 端口启动 Flask，关闭调试器和重载。Agent 只监听 127.0.0.1，优先使用 8001，端口被占用时使用空闲端口，两个服务之间使用每次启动重新生成的凭据。在其他 Wi-Fi 接口上，可指定 `TABLET_HOST` 为对应接口的 IPv4 地址。脚本使用独立的 `backend/instance/tablet.sqlite3`，首次启动会填入演示账号和作业。保持 Mac 唤醒；在启动终端按 Ctrl+C 可同时停止服务。
+
+## 手机热点连接
+
+1. 先将 Mac 和安卓平板连上同一个手机热点，再启动上述脚本。终端会显示「平板连接」和实际 IP、端口。默认 Flask 端口为 8000，也可运行 `TABLET_PORT=8080 ./scripts/tablet-services.sh`。
+2. 安装并打开 Debug APK。启动页会自动发现同网的教学服务，并请求 Flask 健康接口。看到「连接成功（Agent 模式）」后点「进入应用」。多台 Mac 同时提供服务时，可点选对应的 IP 和端口。
+3. 若热点屏蔽 Bonjour 广播，可输入 Mac 终端显示的 IPv4 地址和端口，点「测试连接」。点「保存地址」可单独保存，点「进入应用」也会保存。下次打开时优先发现当前网络的服务，未发现时尝试上次保存的地址。
+4. 更换热点后，在 Mac 终端按 Ctrl+C，连上新热点再重启脚本。在应用首页用 Android 系统返回手势回到连接页，点「重新发现」，或手动改地址。原服务器的教学记录保存在 Mac；切换到不同地址后，进入教学时需重新登录。
+5. 若手动连接也失败，在平板浏览器打开 `http://<Mac IP>:<端口>/api/v1/health`。检查 Mac 防火墙和热点「客户端隔离」设置。健康检查验证的是 Flask 可达和后端模式，实际模型调用请用一轮讲题验收。
 
 ## 构建与安装
 
-Mac 与平板连接同一受信 Wi-Fi。在另一个终端，从仓库根目录运行以下命令；将 `LAN_IP` 换成服务监听的 IPv4 地址。如 Wi-Fi 地址改变，重新启动服务并用新地址构建安装包。
+在另一个终端，从仓库根目录构建通用的局域网 Debug 包。热点地址有变化时，使用应用内的连接页即可。
 
 ```sh
-LAN_IP=$(ipconfig getifaddr en0)
 cd mobile
 flutter pub get
-flutter build apk --debug --dart-define=TEACHING_API_BASE_URL=http://${LAN_IP}:8000/api/v1
+flutter build apk --debug
 adb devices -l
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-USB 安装前，在平板开启开发者选项和 USB 调试，解锁并确认授权。也可单独把 APK 传到平板「下载」目录，在文件管理器点开安装。若 Android 提示，从系统设置临时允许当前文件管理器安装应用。调试包具有 INTERNET 权限，HTTP 明文仅在 debug 清单放行；验收用本地演示账号。APK 中只配置 Flask 的地址。未指定地址的 Flutter 构建继续使用本地模拟模式。
+USB 安装前，在平板开启开发者选项和 USB 调试，解锁并确认授权。也可单独把 APK 传到平板「下载」目录，在文件管理器点开安装。若 Android 提示，从系统设置临时允许当前文件管理器安装应用。调试包具有 INTERNET 权限，HTTP 明文仅在 debug 清单放行；验收用本地演示账号。服务地址由连接页保存到平板本机。旧的 TEACHING_API_BASE_URL 构建参数仍可用于固定地址联调。
 
 ## 逐步验收
 
