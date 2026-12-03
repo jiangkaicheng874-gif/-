@@ -100,3 +100,45 @@ python -m unittest discover -s agent/tests -v
 - `tests/`：模型客户端和命令行的基础测试。
 - `requirements.txt`：依赖入口；当前只有标准库。
 - `.env.example`、`.gitignore`：提供配置模板及本地文件忽略规则。
+
+## V0.2.1 Agent 对照实验
+
+终端和 HTTP 服务默认使用 C。可通过 `--mode A|B|C` 启动指定模式，例如
+`python3 -m agent.student --mode B` 或 `python3 -m agent.service --mode C`。
+模式属于 Agent 进程配置，Flask 请求和快照格式保持兼容。实验时每组从新会话开始。
+
+| 模式 | 每轮机制 |
+| --- | --- |
+| A | 初始能力和对话历史进入角色提示词，不提取和检索讲授知识 |
+| B | Reflect 更新外部状态，Retrieve 取证，Generate 或 Solve 自然语言回复 |
+| C | 在 B 基础上核验领域前提，发现越界时携带具体原因重生成一次 |
+
+将 DeepSeek 官方地址、模型、`LLM_THINKING=disabled` 和本地密钥配置在
+`agent/.env` 或环境变量中。配置名见 `agent/.env.example`。在仓库根目录运行：
+
+```sh
+python3 -m agent.smoke
+python3 -m agent.experiments.run --out ./work/agent-comparison --repeats 3 --workers 3
+python3 -m agent.experiments.score ./work/agent-comparison --grade
+```
+
+运行目录要使用新路径。每轮完成后写入 `turns.jsonl`，中断时可检查已写入的记录。
+`manifest.json` 保存全部教材、明示初始能力及计分答案。答案只用于评审。
+`judge.jsonl` 保存盲评请求、原始输出和评分开销。`ratings.jsonl` 可供人工复核。
+修改评分后运行 `python3 -m agent.experiments.score ./work/agent-comparison` 重新计算。
+统计中的 Token 是 DeepSeek 返回的已知输入、输出 Token，两项独立汇总。
+正常调用用量不含单独的评分请求。
+
+以下命令用指定旧源码复现问题。在 `reproduce` 末尾加 `--live` 可向 DeepSeek
+执行同一份固定教材的 V0.2 基线对照。默认命令用确定性替身复现丢失题设的链路。
+
+```sh
+mkdir -p work/agent-v020
+git archive 3c226ec | tar -x -C work/agent-v020
+python3 -m agent.experiments.reproduce --baseline work/agent-v020 --out work/verify-replay.jsonl
+```
+
+每轮记录包括知识状态、实际传给模型的证据、原始候选、核验结果、重生成或降级以及模型用量。
+启用跟踪会记录教学内容，HTTP 服务默认关闭跟踪。
+
+正式实测的量化结果和故障定位见 [V0.2.1 Agent 对照实验](../docs/agent-v0.2.1.md)。

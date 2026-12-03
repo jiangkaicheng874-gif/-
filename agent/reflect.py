@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Optional, Sequence
@@ -68,12 +69,19 @@ class Operation:
     resolves: tuple[str, ...]
 
 
+def explicit_intent(current: str) -> str | None:
+    if _SOLVE.search(current.strip()):
+        return "solve"
+    if _ANSWER.search(current):
+        return "answer_request"
+    return None
+
+
 def extract(model: Model, topic: str, current: str, history: Sequence[str], calls: Calls) -> Extraction:
     # 明确索要答案时不经过模型，避免问题里的假设被抽成已教事实。
-    if _SOLVE.search(current.strip()):
-        return Extraction("solve", ())
-    if _ANSWER.search(current):
-        return Extraction("answer_request", ())
+    intent = explicit_intent(current)
+    if intent:
+        return Extraction(intent, ())
     data = request_json(model, calls, "Extract", EXTRACT_PROMPT, {
         "topic": topic, "current": current, "history": list(history[-2:]),
     }, max_tokens=1000)
@@ -88,6 +96,13 @@ def extract(model: Model, topic: str, current: str, history: Sequence[str], call
         if not isinstance(item, dict):
             raise invalid("Extract", calls)
         text, quote, kind = item.get("text"), item.get("quote"), item.get("kind")
+        if (isinstance(quote, str) and normalized(quote) and quote in current
+                and (not isinstance(text, str) or not normalized(text) or text not in quote)
+                and not (_CORRECTION.search(quote) or _REVISION.search(quote))):
+            # Model paraphrases are discarded. For substitutions use only unambiguous verbatim quotes.
+            if not isinstance(text, str) or text not in current:
+                text = quote
+                calls.record("reflect_quote_recovered", quote=quote)
         if isinstance(text, str) and text.strip() and text in current:
             # A model sometimes adds punctuation to the quote. Keep exact current text instead.
             if not isinstance(quote, str) or quote not in current or text not in quote:
@@ -108,6 +123,12 @@ def update(model: Model, state: KnowledgeState, extraction: Extraction,
     draft.turn = turn
     if not extraction.items:
         return draft, ()
+    # Pure questions carry no claims, targets or resolutions. Record the quoted questions directly.
+    if extraction.intent == "question":
+        return draft, tuple(
+            draft.add_question(item.text, Evidence.teaching(turn, item.quote, current))
+            for item in extraction.items
+        )
     raw = request_json(model, calls, "Update", UPDATE_PROMPT, {
         "state": state.summary(),
         "candidates": [{"index": i, "kind": c.kind, "text": c.text, "quote": c.quote}
@@ -117,7 +138,7 @@ def update(model: Model, state: KnowledgeState, extraction: Extraction,
     if not isinstance(operations, list) or len(operations) > len(extraction.items):
         raise invalid("Update", calls)
     seen_indices: set[int] = set()
-    resolved_ids: set[str] = set()
+    resolution_counts: Counter[str] = Counter()
     plans = []
     for op in operations:
         if not isinstance(op, dict):
@@ -127,7 +148,7 @@ def update(model: Model, state: KnowledgeState, extraction: Extraction,
         if (type(index) is not int or not 0 <= index < len(extraction.items)
                 or index in seen_indices or (target is not None and not isinstance(target, str))
                 or not isinstance(resolves, list) or len(resolves) > len(state.unresolved_questions)
-                or any(not isinstance(q, str) or q not in state.unresolved_questions or q in resolved_ids
+                or any(not isinstance(q, str) or q not in state.unresolved_questions
                        for q in resolves)
                 or len(set(resolves)) != len(resolves)):
             raise invalid("Update", calls)
@@ -147,9 +168,12 @@ def update(model: Model, state: KnowledgeState, extraction: Extraction,
         if not valid:
             raise invalid("Update", calls)
         seen_indices.add(index)
-        resolved_ids.update(resolves)
+        resolution_counts.update(resolves)
         plans.append(Operation(index, action, target, tuple(resolves)))
 
+    ambiguous = [q for q, count in resolution_counts.items() if count > 1]
+    if ambiguous:
+        calls.record("ambiguous_resolution", question_ids=ambiguous)
     changes = []
     try:
         for plan in plans:
@@ -165,6 +189,8 @@ def update(model: Model, state: KnowledgeState, extraction: Extraction,
                 change = draft.revise(plan.target, candidate.text, evidence, correction=plan.action == "correct")
             changes.append(change)
             for question_id in plan.resolves:
+                if resolution_counts[question_id] > 1:
+                    continue
                 question = draft.unresolved_questions[question_id]
                 # 不把仅重述结论算为回答“为什么”。这只是结构门槛，而非正确性核验。
                 if "为什么" in question.text and not _EXPLANATION.search(current):

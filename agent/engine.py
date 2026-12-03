@@ -43,8 +43,11 @@ class LearningEngine(Protocol):
 
 
 class L2Engine:
-    def __init__(self, model: Model):
+    def __init__(self, model: Model, *, mode: respond.Mode = "C"):
+        if mode not in respond.MODES:
+            raise ValueError("Agent 模式必须是 A、B 或 C。")
         self._model = model
+        self._mode = mode
         self.initialize(TOPIC, INITIAL_KNOWLEDGE)
 
     def initialize(self, topic: str, initial_knowledge: tuple[str, ...] = (), *,
@@ -76,7 +79,7 @@ class L2Engine:
             plan["initial_knowledge"] = list(self._initial)
         else:
             self._initial = tuple(plan["initial_knowledge"])
-            self.reset()
+            self._state = KnowledgeState(self._initial, (self._topic,))
         self._plan = plan
 
     def export_snapshot(self) -> dict:
@@ -121,10 +124,17 @@ class L2Engine:
         calls = calls if calls is not None else Calls()
         # Only human turns are usable as Reflect context, not past AI replies or hints.
         prior = [row["text"] for row in self._history if row["role"] == "user"]
-        extracted = (reflect.Extraction("solve", ()) if solve else
-                     reflect.extract(self._model, self._topic, explanation, prior, calls))
+        if solve:
+            extracted = reflect.Extraction("solve", ())
+        elif self._mode == "A":
+            extracted = reflect.Extraction(reflect.explicit_intent(explanation) or "dialogue", ())
+        else:
+            extracted = reflect.extract(self._model, self._topic, explanation, prior, calls)
         draft, changes = reflect.update(self._model, self._state, extracted, explanation, number, calls)
         self._state = draft
+        if calls.trace is not None:
+            calls.record("knowledge", state=draft.to_dict(),
+                         changes=[{"action": c.action, "id": c.entry.id} for c in changes])
         revised = {change.entry.id for change in changes if change.action == "revise"}
         self._coverage = {key: ids for key, ids in self._coverage.items()
                           if all(i in draft.learned_knowledge and i not in revised for i in ids)}
@@ -150,11 +160,13 @@ class L2Engine:
                 text, coverage, degraded = respond.respond(
                     self._model, topic=self._topic, requirements=self._requirements, basis=self._basis,
                     intent=turn.intent, current=turn.explanation, history=self._history[:-1],
-                    state=self._state, goals=self._goals(self._plan), calls=turn.calls)
+                    state=self._state, goals=self._goals(self._plan), calls=turn.calls,
+                    mode=self._mode)
                 if turn.intent == "teach":
                     self._coverage.update(coverage)
             except StageError as exc:
                 text, warning = respond.fallback(), str(exc)
+                turn.calls.record("fallback", reason="stage_error", stage=exc.stage)
         self.set_history([*self._history, {"role": "student", "text": text}])
         metrics = {**turn.calls.summary(), "intent": turn.intent, "verification_fallback": degraded,
                    "turn_elapsed_ms": round((perf_counter() - turn.started_at) * 1000, 2)}

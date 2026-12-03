@@ -10,10 +10,11 @@ from dataclasses import asdict
 from ._model import Calls, StageError
 from .engine import L2Engine, LearningEngine, TOPIC
 from .llm import LLMClient, LLMConfig, LLMError
+from .respond import MODES
 
 
 def run(engine: LearningEngine, topic: str = TOPIC) -> None:
-    print(f"《不懂同学》V0.2｜{topic}")
+    print(f"《不懂同学》V0.2.1｜{topic}")
     print("输入讲解，或让我自己试做。可用命令 /state、/reset、/exit。")
     while True:
         try:
@@ -67,10 +68,11 @@ def main() -> int:
     parser.add_argument("--topic", default=TOPIC)
     parser.add_argument("--requirements", default="")
     parser.add_argument("--basis", choices=("weak", "normal", "strong"), default="normal")
+    parser.add_argument("--mode", choices=MODES, default="C")
     args = parser.parse_args()
     try:
         config = LLMConfig.from_env()
-        engine = L2Engine(LLMClient(config))
+        engine = L2Engine(LLMClient(config), mode=args.mode)
         engine.initialize(args.topic, requirements=args.requirements, basis=args.basis)
         calls = Calls()
         engine.prepare(calls)

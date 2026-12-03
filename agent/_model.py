@@ -29,6 +29,12 @@ class Call:
 class Calls:
     calls: list[Call] = field(default_factory=list)
 
+    trace: list[dict] | None = None
+
+    def record(self, event: str, **data) -> None:
+        if self.trace is not None:
+            self.trace.append({"event": event, **data})
+
     def summary(self) -> dict:
         return {
             "calls": len(self.calls),
@@ -63,8 +69,10 @@ def request_text(model: Model, calls: Calls, stage: str, prompt: str,
         result = model.chat_with_metrics(messages, max_tokens=max_tokens)
     except LLMError as exc:
         calls.calls.append(Call(stage, (perf_counter() - start) * 1000, None, None, False))
+        calls.record("model_error", stage=stage, error=str(exc))
         raise StageError(stage, str(exc), calls) from None
     calls.calls.append(Call(stage, result.elapsed_ms, result.prompt_tokens, result.completion_tokens, True))
+    calls.record("model_result", stage=stage, content=result.content)
     return result.content.strip()
 
 

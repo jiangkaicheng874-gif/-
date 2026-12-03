@@ -28,7 +28,7 @@ class ScriptedModel:
     def chat_with_metrics(self, messages, *, max_tokens=None):
         data = json.loads(messages[-1]["content"])
         if "candidate" in data:
-            reply = self.verdicts.popleft() if self.verdicts else {"allowed": True, "coverage": {}}
+            reply = self.verdicts.popleft() if self.verdicts else {"unsupported": [], "coverage": {}}
         elif "initial_knowledge" in data and "basis" not in data:
             reply = {"blocked": []}
         elif "basis" in data and "topic" in data and "intent" not in data:
@@ -114,14 +114,16 @@ class EngineTests(unittest.TestCase):
     def test_question_from_teacher_is_stored_without_fabricating_an_answer(self):
         question = "协方差具体怎么计算？"
         engine = L2Engine(ScriptedModel(
-            extracted(question, intent="question", kind="question"), updated("question"),
+            extracted(question, intent="question", kind="question"),
             reply(None, "clarify"),
         ))
         turn = engine.learn(question)
         self.assertEqual(turn.changes[0].action, "question")
         self.assertFalse(engine.get_state().learned_knowledge)
         self.assertIn(question, [e.text for e in engine.get_state().unresolved_questions.values()])
-        self.assertNotIn("公式", engine.respond(turn).text)
+        result = engine.respond(turn)
+        self.assertNotIn("公式", result.text)
+        self.assertEqual(result.metrics["calls"], 3)
 
     def test_just_conclusion_does_not_close_why_question(self):
         engine = L2Engine(ScriptedModel(extracted(CONCLUSION), updated(resolves=("K3",))))
@@ -219,13 +221,13 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(engine.get_state().to_json(), after)
 
     def test_verify_rejects_unsupported_answer_and_preserves_human_evidence(self):
-        denied = {"allowed": False, "coverage": {}}
+        denied = {"unsupported": [{"span": "Y=X²", "premise": "未讲过这个反例的构造依据"}]}
         model = ScriptedModel(extracted(PARTIAL), updated(), REASON, REASON, verdicts=[denied, denied])
         engine = L2Engine(model)
         result = engine.respond(engine.learn(PARTIAL))
         self.assertNotIn(REASON, result.text)
         self.assertTrue(result.metrics["verification_fallback"])
-        self.assertEqual(result.metrics["calls"], 6)
+        self.assertEqual(result.metrics["calls"], 5)
         self.assertEqual([e.text for e in engine.get_state().learned_knowledge.values()], [PARTIAL])
 
     def test_solve_keeps_previous_ai_reply_as_context_but_not_evidence(self):

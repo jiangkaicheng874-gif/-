@@ -18,6 +18,7 @@ from time import perf_counter
 from ._model import Calls
 from .engine import L2Engine
 from .llm import LLMClient, LLMConfig, LLMError, _read_env
+from .respond import MODES, Mode
 from .snapshot import LIMIT
 
 PATH = "/teaching"
@@ -38,8 +39,9 @@ def bounded_text(value, limit):
 
 
 class TeachingService:
-    def __init__(self, model, cache_size=64, max_inflight=12):
+    def __init__(self, model, cache_size=64, max_inflight=12, *, mode: Mode = "C"):
         self.model = model
+        self.mode = mode
         self.cache_size, self.max_inflight = cache_size, max_inflight
         self.lock = Lock()
         self.pending = {}
@@ -102,7 +104,7 @@ class TeachingService:
 
     def _run(self, body):
         assignment = body["assignment"]
-        engine = L2Engine(self.model)
+        engine = L2Engine(self.model, mode=self.mode)
         engine.initialize(assignment["question"], requirements=assignment.get("requirements", ""),
                           basis=body["basis"])
         engine.set_history(body["history"])
@@ -190,6 +192,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--mode", choices=MODES, default="C", help="Agent 对照模式，默认 C")
     args = parser.parse_args()
     try:
         env = {**_read_env(Path(__file__).with_name(".env")), **os.environ}
@@ -200,7 +203,8 @@ def main():
     except (ValueError, LLMError) as error:
         print(f"启动失败：{error}", file=sys.stderr)
         return 1
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(TeachingService(LLMClient(config)), key.encode())) as server:
+    service = TeachingService(LLMClient(config), mode=args.mode)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(service, key.encode())) as server:
         print(f"Agent HTTP 已监听 http://127.0.0.1:{server.server_port}{PATH}", flush=True)
         try:
             server.serve_forever()
