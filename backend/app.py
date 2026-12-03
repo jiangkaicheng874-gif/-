@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import secrets
 import time
@@ -12,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from agent_state import read_snapshot, save_snapshot
 from db import get_db, initialize, register, utc_now, write_transaction
 from tutor import TutorUnavailable, agent_reply, mock_reply, model_reply, teaching_hint
 
@@ -503,9 +505,18 @@ def send_explanation(session_id):
     config = current_app.config
     mode = config['AI_MODE']
     source = 'mock' if mode == 'mock' else 'model'
+    snapshot = proposed_state = None
+    stateful = mode == 'agent' and config['AI_AGENT_STATEFUL']
+    if stateful:
+        try:
+            snapshot = read_snapshot(session_id, history[-1]['id'])
+        except ValueError:
+            raise ApiError(409, 'session_changed', '会话在回复生成前已更新，请重试。') from None
     try:
         if mode == 'agent':
-            reply = agent_reply(config, assignment, session, history, request_id, explanation)
+            reply = agent_reply(config, assignment, session, history, request_id, explanation, snapshot=snapshot)
+            if stateful:
+                reply, proposed_state = reply
         elif mode == 'model':
             reply = model_reply(config, assignment, session['basis'], history, explanation)
         else:
@@ -526,6 +537,8 @@ def send_explanation(session_id):
             raise ApiError(409, 'session_changed', '会话在回复生成期间已更新，请重试。')
         user = add_message(db, session_id, 'user', explanation, 'user', request_id)
         student = add_message(db, session_id, 'student', reply, source, request_id)
+        if proposed_state is not None:
+            save_snapshot(db, session_id, student['id'], proposed_state)
         return response([user, student], 201)
 
 
@@ -558,6 +571,8 @@ def create_app(config=None):
         AI_MODEL=os.getenv('AI_MODEL', ''),
         AI_AGENT_URL=os.getenv('AI_AGENT_URL', ''),
         AI_AGENT_API_KEY=os.getenv('AI_AGENT_API_KEY', ''),
+        AI_AGENT_STATEFUL=os.getenv('AI_AGENT_STATEFUL', '') == '1',
+        AI_AGENT_TIMEOUT_SECONDS=os.getenv('AI_AGENT_TIMEOUT_SECONDS', '30'),
         CORS_ORIGINS={item.strip() for item in os.getenv('APP_CORS_ORIGINS', '').split(',') if item.strip()},
         MAX_CONTENT_LENGTH=64 * 1024,
     )
@@ -569,6 +584,11 @@ def create_app(config=None):
         raise ValueError('AI_MODE must be mock, model or agent.')
     if mode == 'model' and not app.config['AI_MODEL']:
         raise ValueError('Model mode requires AI_MODEL.')
+    if mode == 'agent':
+        timeout = float(app.config['AI_AGENT_TIMEOUT_SECONDS'])
+        if not math.isfinite(timeout) or not 0 < timeout <= 120:
+            raise ValueError('AI_AGENT_TIMEOUT_SECONDS must be between 0 and 120.')
+        app.config['AI_AGENT_TIMEOUT_SECONDS'] = timeout
     if mode != 'mock':
         url_key, secret_key = ('AI_AGENT_URL', 'AI_AGENT_API_KEY') if mode == 'agent' else ('AI_CHAT_URL', 'AI_API_KEY')
         url = urlsplit(app.config[url_key])

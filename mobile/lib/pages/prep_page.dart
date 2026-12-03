@@ -16,6 +16,64 @@ class PrepPage extends StatefulWidget {
 
 class _PrepPageState extends State<PrepPage> {
   final TextEditingController _outline = TextEditingController();
+  bool _starting = false;
+
+  Future<(String, String)?> _credentials() {
+    var username = '';
+    var password = '';
+    return showDialog<(String, String)>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('登录教学服务'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            key: const Key('teaching-username'),
+            decoration: const InputDecoration(labelText: '学生账号'),
+            onChanged: (value) => username = value.trim(),
+          ),
+          TextField(
+            key: const Key('teaching-password'),
+            decoration: const InputDecoration(labelText: '密码'),
+            obscureText: true,
+            onChanged: (value) => password = value,
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, (username, password)),
+            child: const Text('登录'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _start(AppState state) async {
+    FocusScope.of(context).unfocus();
+    if (_starting) return;
+    setState(() => _starting = true);
+    try {
+      final api = state.api;
+      if (api == null) {
+        state.startSession();
+      } else {
+        if (!api.isSignedIn) {
+          final credentials = await _credentials();
+          if (credentials == null || !mounted) return;
+          await api.signIn(credentials.$1, credentials.$2);
+        }
+        if (!mounted) return;
+        await state.startRemoteSession(_outline.text.trim());
+      }
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const TeachPage()));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
 
   @override
   void initState() {
@@ -108,15 +166,9 @@ class _PrepPageState extends State<PrepPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
               child: PrimaryButton(
-                label: ready ? '开始教学' : '先写下提纲（至少 10 个字）',
+                label: _starting ? '正在连接…' : (ready ? '开始教学' : '先写下提纲（至少 10 个字）'),
                 icon: Icons.record_voice_over_outlined,
-                onPressed: ready
-                    ? () {
-                        FocusScope.of(context).unfocus();
-                        s.startSession();
-                        Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const TeachPage()));
-                      }
-                    : null,
+                onPressed: ready && !_starting ? () => _start(s) : null,
               ),
             ),
           ],

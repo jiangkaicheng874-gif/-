@@ -1,11 +1,96 @@
+import 'dart:math';
+
 import 'package:flutter/widgets.dart';
 
 import '../data/mock_data.dart';
+import '../data/teaching_api.dart';
 import '../models/models.dart';
 
 /// 全局状态：AI 同学的连续知识状态 + 当前教学会话。
 /// 未来可将规则引擎替换为后端 / 大模型接口。
 class AppState extends ChangeNotifier {
+  AppState({this.api});
+
+  final TeachingApi? api;
+  bool get onlineTeaching => api != null;
+  String? evaluationText;
+  bool _disposed = false;
+  int? _remoteSession;
+  (String, String)? _pendingTurn;
+  String? _pendingHint;
+
+  String _requestId() {
+    final random = Random.secure();
+    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  void _mergeRemote(List rows, {bool replace = false}) {
+    final incoming = rows.map((row) => ChatMessage(
+      Role.values.byName(row['role'] as String), row['text'] as String,
+      id: row['id'] as int,
+    )).toList();
+    if (replace) messages.clear();
+    final existing = {for (final message in messages) message.id};
+    messages.addAll(incoming.where((message) => existing.add(message.id)));
+    hintsUsed = messages.where((message) => message.role == Role.teacher).length;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> startRemoteSession(String outline) async {
+    final service = api!;
+    final assignment = await service.assignmentFor(point.id);
+    await service.savePlan(assignment, outline);
+    final session = await service.start(assignment, basis.name);
+    final history = await service.history(session);
+    if (_remoteSession != session) {
+      _pendingTurn = null;
+      _pendingHint = null;
+    }
+    _remoteSession = session;
+    evaluationText = null;
+    sessionActive = true;
+    _mergeRemote(history, replace: true);
+  }
+
+  Future<void> sendRemote(String text) async {
+    final service = api!;
+    final session = _remoteSession!;
+    if (_pendingTurn?.$1 != text) _pendingTurn = (text, _requestId());
+    try {
+      _mergeRemote(await service.send(session, _pendingTurn!.$2, text));
+      _pendingTurn = null;
+    } on TeachingApiError catch (error) {
+      if (error.code == 'session_changed') {
+        _mergeRemote(await service.history(session), replace: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> hintRemote() async {
+    _pendingHint ??= _requestId();
+    _mergeRemote([await api!.hint(_remoteSession!, _pendingHint!)]);
+    _pendingHint = null;
+  }
+
+  Future<void> finishRemote() async {
+    await api!.finish(_remoteSession!);
+    sessionActive = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> fetchRemoteEvaluation() async {
+    evaluationText = await api!.evaluation(_remoteSession!);
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    api?.close();
+    super.dispose();
+  }
+
   final KnowledgePoint point = demoPoint;
   final String studentName = '小知';
 

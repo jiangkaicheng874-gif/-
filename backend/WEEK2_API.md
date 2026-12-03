@@ -84,6 +84,8 @@
 
 生成评价时 `operation` 为 `evaluate`，不会发送 `text`，`request_id` 固定为 `evaluation-{session_id}`。两种操作均期望 `{"text":"中文文本"}`。历史最多发送最近 12 条消息，角色沿用 `user`、`student`、`teacher`。`history_version` 是当前会话最后一条消息的 ID，同一上下文的重试保持稳定。智能体可按 `(operation, session_id, request_id, history_version)` 做幂等处理。后端负责本地会话状态；大老师分层提示仍使用现有规则。已有讲题消息的外部回复 `source` 继续为 `model`，评价会标记 `mock`、`model` 或 `agent`。
 
+设置 `AI_AGENT_STATEFUL=1` 时，Flask 额外发送 `snapshot`（新会话为 `null`）。本仓库 Agent 的 `reply` 返回 `text` 和候选 `snapshot`；仅在会话版本通过校验时，候选状态与两条消息一起写入。旧 Agent 可继续用默认配置，仍只需返回 `text`。详见[联调说明](../docs/agent-integration.md)。
+
 调用超时、错误响应或无效文本返回 `502 tutor_unavailable`，不会写入半轮对话或空评价。讲题重试复用原 `request_id`，评价重试同一接口。正式智能体的地址、凭据和返回协议需与 A 同学确认。
 
 ## 常见联调错误

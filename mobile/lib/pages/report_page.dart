@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -12,6 +13,36 @@ class ReportPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    if (s.onlineTeaching) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('在线讲题记录')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text('已提交 ${s.messages.where((message) => message.role == Role.user).length} 轮讲解 · 使用提示 ${s.hintsUsed} 次'),
+              const SizedBox(height: 12),
+              const Text('讲题记录供复盘，不能代替独立测验。'),
+              const SizedBox(height: 12),
+              if (s.evaluationText != null) SoftCard(child: Text(s.evaluationText!)),
+              if (s.evaluationText == null)
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await s.fetchRemoteEvaluation();
+                    } catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+                      }
+                    }
+                  },
+                  child: const Text('查看本次讲题评价'),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
     final ratio = s.covered.length / demoConcepts.length;
     final feedback = ratio == 1
         ? (s.hintsUsed <= 2 ? '讲解完整、逻辑清晰，几乎没有依赖提示，非常棒。' : '要点全部覆盖，但较依赖提示，建议不看资料再讲一遍。')

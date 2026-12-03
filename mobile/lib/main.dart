@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'data/teaching_api.dart';
 import 'pages/root_shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
@@ -14,14 +15,19 @@ void main() {
 }
 
 class BudongApp extends StatefulWidget {
-  const BudongApp({super.key});
+  const BudongApp({super.key, this.api});
+
+  final TeachingApi? api;
 
   @override
   State<BudongApp> createState() => _BudongAppState();
 }
 
 class _BudongAppState extends State<BudongApp> {
-  final AppState _state = AppState();
+  static const _url = String.fromEnvironment('TEACHING_API_BASE_URL');
+  late final AppState _state = AppState(
+    api: widget.api ?? (_url.isEmpty ? null : TeachingApi(_url)),
+  );
 
   @override
   void dispose() {

@@ -2,6 +2,8 @@ import json
 from http.client import HTTPException
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from agent_state import LIMIT, checked_snapshot, read_snapshot
+
 
 class TutorUnavailable(Exception):
     pass
@@ -52,15 +54,18 @@ def mock_reply(assignment, history, explanation):
     return '我想确认自己听懂了，你能举一个符合题意的具体例子吗？'
 
 
-def request_json(url, key, payload):
+def request_json(url, key, payload, *, timeout=10, limit=262_144):
     req = Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode(),
         headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'},
         method='POST',
     )
-    with build_opener(NoRedirect()).open(req, timeout=10) as response:
-        return json.loads(response.read(262_144))
+    with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError('Model response exceeds size limit.')
+        return json.loads(raw)
 
 
 def validated_text(value):
@@ -98,7 +103,8 @@ def model_reply(config, assignment, basis, history, explanation):
     return chat_text(config, messages)
 
 
-def call_agent(config, operation, assignment, session, history, request_id, explanation=None):
+def call_agent(config, operation, assignment, session, history, request_id, explanation=None,
+               *, snapshot=None):
     payload = {
         'operation': operation, 'session_id': session['id'], 'request_id': request_id, 'basis': session['basis'],
         'history_version': history[-1]['id'] if history else 0,
@@ -108,21 +114,30 @@ def call_agent(config, operation, assignment, session, history, request_id, expl
     if explanation is not None:
         payload['text'] = explanation
     try:
-        result = request_json(config['AI_AGENT_URL'], config['AI_AGENT_API_KEY'], payload)
-        return validated_text(result['text'])
+        stateful = config.get('AI_AGENT_STATEFUL', False)
+        if stateful:
+            payload['snapshot'] = snapshot
+        result = request_json(config['AI_AGENT_URL'], config['AI_AGENT_API_KEY'], payload,
+                              timeout=config.get('AI_AGENT_TIMEOUT_SECONDS', 10),
+                              limit=2 * LIMIT if stateful else 262_144)
+        text = validated_text(result['text'])
+        if stateful and operation == 'reply':
+            return text, checked_snapshot(result, snapshot, assignment['question'])
+        return text
     except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
         raise TutorUnavailable from error
 
 
-def agent_reply(config, assignment, session, history, request_id, explanation):
-    return call_agent(config, 'reply', assignment, session, history, request_id, explanation)
+def agent_reply(config, assignment, session, history, request_id, explanation, *, snapshot=None):
+    return call_agent(config, 'reply', assignment, session, history, request_id, explanation, snapshot=snapshot)
 
 
 def teaching_evaluation(config, assignment, session, history):
     turns = sum(row['role'] == 'user' for row in history)
     hints = sum(row['role'] == 'teacher' for row in history)
     if config['AI_MODE'] == 'agent':
-        return call_agent(config, 'evaluate', assignment, session, history, f'evaluation-{session["id"]}')
+        snapshot = read_snapshot(session['id'], history[-1]['id'] if history else 0) if config['AI_AGENT_STATEFUL'] else None
+        return call_agent(config, 'evaluate', assignment, session, history, f'evaluation-{session["id"]}', snapshot=snapshot)
     if config['AI_MODE'] == 'model':
         context = {'question': assignment['question'], 'requirements': assignment['requirements'],
                    'teaching_turns': turns, 'hint_count': hints, 'history': recent_dialogue(history)}

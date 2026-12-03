@@ -38,7 +38,7 @@ def write_transaction():
 def initialize():
     schema = '\n'.join(
         Path(__file__).with_name(filename).read_text(encoding='utf-8')
-        for filename in ('schema.sql', 'week2.sql')
+        for filename in ('schema.sql', 'week2.sql', 'agent_state.sql')
     )
     db = get_db()
     db.execute('PRAGMA journal_mode = WAL')

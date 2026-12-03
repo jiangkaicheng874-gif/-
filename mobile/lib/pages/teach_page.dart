@@ -17,6 +17,7 @@ class _TeachPageState extends State<TeachPage> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _thinking = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -33,38 +34,64 @@ class _TeachPageState extends State<TeachPage> {
     });
   }
 
+  Future<void> _perform(Future<void> Function() action) async {
+    if (_thinking) return;
+    setState(() {
+      _thinking = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) {
+        setState(() => _thinking = false);
+        _scrollToEnd();
+      }
+    }
+  }
+
   Future<void> _send(AppState s) async {
     final text = _input.text.trim();
     if (text.isEmpty || _thinking) return;
-    _input.clear();
-    setState(() => _thinking = true);
-    _scrollToEnd();
-    // 模拟 AI 同学思考时间；未来替换为后端请求
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (!mounted) return;
-    s.send(text);
-    setState(() => _thinking = false);
-    _scrollToEnd();
+    await _perform(() async {
+      if (s.onlineTeaching) {
+        await s.sendRemote(text);
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        if (mounted) s.send(text);
+      }
+      if (mounted && _input.text.trim() == text) _input.clear();
+    });
   }
 
-  void _hint(AppState s) {
-    s.requestHint();
-    _scrollToEnd();
-  }
+  Future<void> _hint(AppState s) => _perform(() async {
+    if (s.onlineTeaching) {
+      await s.hintRemote();
+    } else {
+      s.requestHint();
+    }
+  });
 
-  void _finish(AppState s) {
+  Future<void> _finish(AppState s) => _perform(() async {
     FocusScope.of(context).unfocus();
-    s.endSession();
+    if (s.onlineTeaching) {
+      await s.finishRemote();
+    } else {
+      s.endSession();
+    }
+    if (!mounted) return;
     s.selectTab(2);
     Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const ReportPage()));
-  }
+  });
 
   Future<void> _confirmFinish(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('结束本次教学？'),
-        content: Text(s.allCovered ? '小知已经学会了全部要点。' : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
+        content: Text(s.onlineTeaching ? '讲解会保存在服务器，可查看本次讲题记录。' : s.allCovered ? '小知已经学会了全部要点。' : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('继续讲')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('结束并查看报告')),
@@ -83,11 +110,15 @@ class _TeachPageState extends State<TeachPage> {
         title: Column(
           children: [
             const Text('教授 小知'),
-            Text('已讲清 ${s.covered.length}/${demoConcepts.length} 个要点', style: AppText.caption),
+            Text(
+              s.onlineTeaching ? '在线讲题 · 已提交 ${s.messages.where((message) => message.role == Role.user).length} 轮'
+                  : '已讲清 ${s.covered.length}/${demoConcepts.length} 个要点',
+              style: AppText.caption,
+            ),
           ],
         ),
-        actions: [TextButton(onPressed: () => _confirmFinish(s), child: const Text('结束', style: TextStyle(fontWeight: FontWeight.w600)))],
-        bottom: PreferredSize(
+        actions: [TextButton(onPressed: _thinking ? null : () => _confirmFinish(s), child: const Text('结束', style: TextStyle(fontWeight: FontWeight.w600)))],
+        bottom: s.onlineTeaching ? null : PreferredSize(
           preferredSize: const Size.fromHeight(44),
           child: SizedBox(
             height: 44,
@@ -132,7 +163,12 @@ class _TeachPageState extends State<TeachPage> {
                     itemCount: pending.length + (_thinking ? 1 : 0),
                     itemBuilder: (_, i) {
                       if (i >= pending.length) return const _Bubble(role: Role.student, text: '小知正在思考…', faded: true);
-                      return _Bubble(role: pending[i].role, text: pending[i].text);
+                      final message = pending[i];
+                      return _Bubble(
+                        key: message.id == null ? null : ValueKey('teaching-message-${message.id}'),
+                        role: message.role,
+                        text: message.text,
+                      );
                     },
                   ),
                 ),
@@ -152,6 +188,14 @@ class _TeachPageState extends State<TeachPage> {
                 ),
               ),
             ),
+          if (_error case final String error)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(error, style: AppText.callout.copyWith(color: AppColors.red)),
+              ),
+            ),
           Container(
             color: AppColors.card,
             child: SafeArea(
@@ -163,7 +207,7 @@ class _TeachPageState extends State<TeachPage> {
                   children: [
                     IconButton(
                       tooltip: '请大老师提示',
-                      onPressed: s.allCovered ? null : () => _hint(s),
+                      onPressed: _thinking || s.allCovered ? null : () => _hint(s),
                       icon: const Icon(Icons.lightbulb_outline, color: AppColors.orange),
                     ),
                     Expanded(
@@ -171,7 +215,9 @@ class _TeachPageState extends State<TeachPage> {
                         decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(20)),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: TextField(
+                          key: const Key('teaching-input'),
                           controller: _input,
+                          readOnly: _thinking,
                           minLines: 1,
                           maxLines: 5,
                           style: AppText.callout,
@@ -181,6 +227,7 @@ class _TeachPageState extends State<TeachPage> {
                       ),
                     ),
                     IconButton(
+                      key: const Key('teaching-send'),
                       tooltip: '发送',
                       onPressed: _thinking ? null : () => _send(s),
                       icon: const Icon(Icons.arrow_upward_rounded),
@@ -198,7 +245,7 @@ class _TeachPageState extends State<TeachPage> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.role, required this.text, this.faded = false});
+  const _Bubble({super.key, required this.role, required this.text, this.faded = false});
 
   final Role role;
   final String text;
