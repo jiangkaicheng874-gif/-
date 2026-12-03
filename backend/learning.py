@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, g
 
 from app import (
     ApiError, authenticated, field, id_field, json_body, learning_mode, own_session, require_mode, require_row,
-    response, rows, session_messages, visible_assignment, visible_assignments, visible_class,
+    response, rows, session_messages, session_assignment, visible_assignment, visible_assignments, visible_class,
 )
 from db import get_db, utc_now, write_transaction
 from tutor import TutorUnavailable, teaching_evaluation
@@ -293,7 +293,7 @@ def generate_evaluation(session_id):
     saved = evaluation_record(session_id)
     if saved is not None:
         return response(saved)
-    assignment = visible_assignment(session['assignment_id'])
+    assignment = session_assignment(session)
     config = current_app.config
     try:
         text = teaching_evaluation(config, assignment, session, session_messages(session_id))

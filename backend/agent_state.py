@@ -20,14 +20,14 @@ def read_snapshot(session_id, history_version):
     return json.loads(row['state_json'])
 
 
-def checked_snapshot(result, previous, question):
+def checked_snapshot(result, previous, question, *, prepare=False):
     snapshot = result.get('snapshot')
     if (not isinstance(snapshot, dict) or type(snapshot.get('version')) is not int
-            or snapshot['version'] != 1 or snapshot.get('topic') != question
+            or snapshot['version'] not in (1, 2) or snapshot.get('topic') != question
             or not isinstance(snapshot.get('state'), dict)):
         raise ValueError('Invalid agent snapshot.')
     turn = snapshot['state'].get('turn')
-    expected = 1 if previous is None else previous['state']['turn'] + 1
+    expected = 0 if prepare else 1 if previous is None else previous['state']['turn'] + 1
     if type(turn) is not int or turn != expected:
         raise ValueError('Invalid agent snapshot turn.')
     encoded = json.dumps(snapshot, ensure_ascii=False, separators=(',', ':'), allow_nan=False)

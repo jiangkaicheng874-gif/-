@@ -84,8 +84,8 @@ def chat_text(config, messages):
         raise TutorUnavailable from error
 
 
-def recent_dialogue(history):
-    return [{'role': row['role'], 'text': row['text']} for row in history[-12:]]
+def recent_dialogue(history, limit=12):
+    return [{'role': row['role'], 'text': row['text']} for row in history[-limit:]]
 
 
 def model_reply(config, assignment, basis, history, explanation):
@@ -109,7 +109,7 @@ def call_agent(config, operation, assignment, session, history, request_id, expl
         'operation': operation, 'session_id': session['id'], 'request_id': request_id, 'basis': session['basis'],
         'history_version': history[-1]['id'] if history else 0,
         'assignment': {key: assignment[key] for key in ('question', 'requirements', 'knowledge_point_id')},
-        'history': recent_dialogue(history),
+        'history': recent_dialogue(history, 32 if config.get('AI_AGENT_STATEFUL') else 12),
     }
     if explanation is not None:
         payload['text'] = explanation
@@ -120,6 +120,8 @@ def call_agent(config, operation, assignment, session, history, request_id, expl
         result = request_json(config['AI_AGENT_URL'], config['AI_AGENT_API_KEY'], payload,
                               timeout=config.get('AI_AGENT_TIMEOUT_SECONDS', 10),
                               limit=2 * LIMIT if stateful else 262_144)
+        if stateful and operation == 'prepare':
+            return checked_snapshot(result, None, assignment['question'], prepare=True)
         text = validated_text(result['text'])
         if stateful and operation == 'reply':
             return text, checked_snapshot(result, snapshot, assignment['question'])

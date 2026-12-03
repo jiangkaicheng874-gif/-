@@ -78,6 +78,24 @@ class TeachingApi {
     _token = result['access_token'] as String;
   }
 
+  Future<List> assignments() async =>
+      await _call('GET', '/assignments') as List;
+
+  Future<int> startPractice(
+      String topic, String requirements, String basis, String requestId) async {
+    final result = await _call('POST', '/practice/sessions', {
+      'topic': topic,
+      'requirements': requirements,
+      'basis': basis,
+      'request_id': requestId,
+    });
+    return result['id'] as int;
+  }
+
+  Future<Map?> knowledge(int session, {bool initialize = false}) async =>
+      await _call(initialize ? 'POST' : 'GET', '/sessions/$session/knowledge')
+          as Map?;
+
   Future<int> assignmentFor(String point) async {
     final result = await _call('GET', '/assignments') as List;
     for (final assignment in result) {

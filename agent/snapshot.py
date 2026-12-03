@@ -4,7 +4,7 @@ import re
 
 from .knowledge import Entry, Evidence, KnowledgeState
 
-VERSION = 1
+VERSION = 2
 LIMIT = 512 * 1024
 _STATUSES = ("preset", "unverified", "corrected_by_teacher", "open", "addressed_by_teacher")
 

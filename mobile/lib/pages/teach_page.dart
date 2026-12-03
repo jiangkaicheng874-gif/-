@@ -4,6 +4,7 @@ import '../data/mock_data.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import 'knowledge_panel.dart';
 import 'report_page.dart';
 
 class TeachPage extends StatefulWidget {
@@ -29,7 +30,9 @@ class _TeachPageState extends State<TeachPage> {
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+        _scroll.animateTo(_scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic);
       }
     });
   }
@@ -67,34 +70,43 @@ class _TeachPageState extends State<TeachPage> {
   }
 
   Future<void> _hint(AppState s) => _perform(() async {
-    if (s.onlineTeaching) {
-      await s.hintRemote();
-    } else {
-      s.requestHint();
-    }
-  });
+        if (s.onlineTeaching) {
+          await s.hintRemote();
+        } else {
+          s.requestHint();
+        }
+      });
 
   Future<void> _finish(AppState s) => _perform(() async {
-    FocusScope.of(context).unfocus();
-    if (s.onlineTeaching) {
-      await s.finishRemote();
-    } else {
-      s.endSession();
-    }
-    if (!mounted) return;
-    s.selectTab(2);
-    Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => const ReportPage()));
-  });
+        FocusScope.of(context).unfocus();
+        if (s.onlineTeaching) {
+          await s.finishRemote();
+        } else {
+          s.endSession();
+        }
+        if (!mounted) return;
+        s.selectTab(2);
+        Navigator.pushReplacement(context,
+            MaterialPageRoute<void>(builder: (_) => const ReportPage()));
+      });
 
   Future<void> _confirmFinish(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('结束本次教学？'),
-        content: Text(s.onlineTeaching ? '讲解会保存在服务器，可查看本次讲题记录。' : s.allCovered ? '小知已经学会了全部要点。' : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
+        content: Text(s.onlineTeaching
+            ? '讲解会保存在服务器，可查看本次讲题记录。'
+            : s.allCovered
+                ? '小知已经学会了全部要点。'
+                : '还有 ${s.gaps.length} 个要点没讲到，会记入待解决问题。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('继续讲')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('结束并查看报告')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('继续讲')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('结束并查看报告')),
         ],
       ),
     );
@@ -109,48 +121,73 @@ class _TeachPageState extends State<TeachPage> {
       appBar: AppBar(
         title: Column(
           children: [
-            const Text('教授 小知'),
+            Text(s.remoteTopic ?? '教授 小知',
+                maxLines: 1, overflow: TextOverflow.ellipsis),
             Text(
-              s.onlineTeaching ? '在线讲题 · 已提交 ${s.messages.where((message) => message.role == Role.user).length} 轮'
+              s.onlineTeaching
+                  ? '在线讲题 · 已提交 ${s.messages.where((message) => message.role == Role.user).length} 轮'
                   : '已讲清 ${s.covered.length}/${demoConcepts.length} 个要点',
               style: AppText.caption,
             ),
           ],
         ),
-        actions: [TextButton(onPressed: _thinking ? null : () => _confirmFinish(s), child: const Text('结束', style: TextStyle(fontWeight: FontWeight.w600)))],
-        bottom: s.onlineTeaching ? null : PreferredSize(
-          preferredSize: const Size.fromHeight(44),
-          child: SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              children: [
-                for (final c in demoConcepts)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 300),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: s.covered.contains(c.key) ? AppColors.green.withValues(alpha: 0.14) : AppColors.card,
-                        borderRadius: BorderRadius.circular(100),
-                      ),
-                      child: Row(children: [
-                        Icon(s.covered.contains(c.key) ? Icons.check_circle : Icons.radio_button_unchecked, size: 14, color: s.covered.contains(c.key) ? AppColors.green : AppColors.secondary),
-                        const SizedBox(width: 4),
-                        Text(c.name, style: AppText.caption.copyWith(color: s.covered.contains(c.key) ? AppColors.green : AppColors.secondary)),
-                      ]),
-                    ),
+        actions: [
+          TextButton(
+              onPressed: _thinking ? null : () => _confirmFinish(s),
+              child: const Text('结束',
+                  style: TextStyle(fontWeight: FontWeight.w600)))
+        ],
+        bottom: s.onlineTeaching
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(44),
+                child: SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    children: [
+                      for (final c in demoConcepts)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: s.covered.contains(c.key)
+                                  ? AppColors.green.withValues(alpha: 0.14)
+                                  : AppColors.card,
+                              borderRadius: BorderRadius.circular(100),
+                            ),
+                            child: Row(children: [
+                              Icon(
+                                  s.covered.contains(c.key)
+                                      ? Icons.check_circle
+                                      : Icons.radio_button_unchecked,
+                                  size: 14,
+                                  color: s.covered.contains(c.key)
+                                      ? AppColors.green
+                                      : AppColors.secondary),
+                              const SizedBox(width: 4),
+                              Text(c.name,
+                                  style: AppText.caption.copyWith(
+                                      color: s.covered.contains(c.key)
+                                          ? AppColors.green
+                                          : AppColors.secondary)),
+                            ]),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-          ),
-        ),
+                ),
+              ),
       ),
       body: Column(
         children: [
+          if (s.onlineTeaching)
+            KnowledgePanel(load: s.loadKnowledge, messageCount: pending.length),
           Expanded(
             child: GestureDetector(
               onTap: () => FocusScope.of(context).unfocus(),
@@ -162,10 +199,14 @@ class _TeachPageState extends State<TeachPage> {
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     itemCount: pending.length + (_thinking ? 1 : 0),
                     itemBuilder: (_, i) {
-                      if (i >= pending.length) return const _Bubble(role: Role.student, text: '小知正在思考…', faded: true);
+                      if (i >= pending.length)
+                        return const _Bubble(
+                            role: Role.student, text: '小知正在思考…', faded: true);
                       final message = pending[i];
                       return _Bubble(
-                        key: message.id == null ? null : ValueKey('teaching-message-${message.id}'),
+                        key: message.id == null
+                            ? null
+                            : ValueKey('teaching-message-${message.id}'),
                         role: message.role,
                         text: message.text,
                       );
@@ -181,7 +222,11 @@ class _TeachPageState extends State<TeachPage> {
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.green, minimumSize: const Size.fromHeight(46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.green,
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14))),
                   onPressed: () => _finish(s),
                   icon: const Icon(Icons.insights),
                   label: const Text('教学完成，查看学习报告'),
@@ -193,7 +238,8 @@ class _TeachPageState extends State<TeachPage> {
               liveRegion: true,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text(error, style: AppText.callout.copyWith(color: AppColors.red)),
+                child: Text(error,
+                    style: AppText.callout.copyWith(color: AppColors.red)),
               ),
             ),
           Container(
@@ -207,12 +253,16 @@ class _TeachPageState extends State<TeachPage> {
                   children: [
                     IconButton(
                       tooltip: '请大老师提示',
-                      onPressed: _thinking || s.allCovered ? null : () => _hint(s),
-                      icon: const Icon(Icons.lightbulb_outline, color: AppColors.orange),
+                      onPressed:
+                          _thinking || s.allCovered ? null : () => _hint(s),
+                      icon: const Icon(Icons.lightbulb_outline,
+                          color: AppColors.orange),
                     ),
                     Expanded(
                       child: Container(
-                        decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(20)),
+                        decoration: BoxDecoration(
+                            color: AppColors.background,
+                            borderRadius: BorderRadius.circular(20)),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: TextField(
                           key: const Key('teaching-input'),
@@ -222,7 +272,8 @@ class _TeachPageState extends State<TeachPage> {
                           maxLines: 5,
                           style: AppText.callout,
                           textInputAction: TextInputAction.newline,
-                          decoration: const InputDecoration(border: InputBorder.none, hintText: '给小知讲讲…'),
+                          decoration: const InputDecoration(
+                              border: InputBorder.none, hintText: '给小知讲讲…'),
                         ),
                       ),
                     ),
@@ -231,7 +282,9 @@ class _TeachPageState extends State<TeachPage> {
                       tooltip: '发送',
                       onPressed: _thinking ? null : () => _send(s),
                       icon: const Icon(Icons.arrow_upward_rounded),
-                      style: IconButton.styleFrom(backgroundColor: AppColors.blue, foregroundColor: Colors.white),
+                      style: IconButton.styleFrom(
+                          backgroundColor: AppColors.blue,
+                          foregroundColor: Colors.white),
                     ),
                   ],
                 ),
@@ -245,7 +298,8 @@ class _TeachPageState extends State<TeachPage> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({super.key, required this.role, required this.text, this.faded = false});
+  const _Bubble(
+      {super.key, required this.role, required this.text, this.faded = false});
 
   final Role role;
   final String text;
@@ -257,7 +311,9 @@ class _Bubble extends StatelessWidget {
       return Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: AppColors.orange.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(16)),
+        decoration: BoxDecoration(
+            color: AppColors.orange.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(16)),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Icon(Icons.lightbulb, color: AppColors.orange, size: 18),
           const SizedBox(width: 8),
@@ -269,7 +325,9 @@ class _Bubble extends StatelessWidget {
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width.clamp(0.0, 640.0) * 0.78),
+        constraints: BoxConstraints(
+            maxWidth:
+                MediaQuery.sizeOf(context).width.clamp(0.0, 640.0) * 0.78),
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -281,7 +339,11 @@ class _Bubble extends StatelessWidget {
             bottomRight: Radius.circular(isUser ? 4 : 18),
           ),
         ),
-        child: Text(text, style: AppText.callout.copyWith(color: isUser ? Colors.white : (faded ? AppColors.secondary : AppColors.label))),
+        child: Text(text,
+            style: AppText.callout.copyWith(
+                color: isUser
+                    ? Colors.white
+                    : (faded ? AppColors.secondary : AppColors.label))),
       ),
     );
   }

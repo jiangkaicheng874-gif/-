@@ -52,8 +52,8 @@ def invalid(stage: str, calls: Calls) -> StageError:
     return StageError(stage, "模型输出不符合当前步骤的约定。", calls)
 
 
-def request_json(model: Model, calls: Calls, stage: str, prompt: str,
-                 data: dict, max_tokens: int) -> dict:
+def request_text(model: Model, calls: Calls, stage: str, prompt: str,
+                 data: dict, max_tokens: int) -> str:
     messages: list[Message] = [
         {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
@@ -65,7 +65,12 @@ def request_json(model: Model, calls: Calls, stage: str, prompt: str,
         calls.calls.append(Call(stage, (perf_counter() - start) * 1000, None, None, False))
         raise StageError(stage, str(exc), calls) from None
     calls.calls.append(Call(stage, result.elapsed_ms, result.prompt_tokens, result.completion_tokens, True))
-    content = result.content.strip()
+    return result.content.strip()
+
+
+def request_json(model: Model, calls: Calls, stage: str, prompt: str,
+                 data: dict, max_tokens: int) -> dict:
+    content = request_text(model, calls, stage, prompt, data, max_tokens)
     if content.startswith("```") and content.endswith("```"):
         content = content.partition("\n")[2][:-3].strip()
     try:

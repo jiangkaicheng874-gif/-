@@ -16,32 +16,69 @@ class AppState extends ChangeNotifier {
   String? evaluationText;
   bool _disposed = false;
   int? _remoteSession;
+  String? remoteTopic;
+  (String, String, String, String)? _pendingPractice;
   (String, String)? _pendingTurn;
   String? _pendingHint;
 
   String _requestId() {
     final random = Random.secure();
-    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return List.generate(
+            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
   }
 
   void _mergeRemote(List rows, {bool replace = false}) {
-    final incoming = rows.map((row) => ChatMessage(
-      Role.values.byName(row['role'] as String), row['text'] as String,
-      id: row['id'] as int,
-    )).toList();
+    final incoming = rows
+        .map((row) => ChatMessage(
+              Role.values.byName(row['role'] as String),
+              row['text'] as String,
+              id: row['id'] as int,
+            ))
+        .toList();
     if (replace) messages.clear();
     final existing = {for (final message in messages) message.id};
     messages.addAll(incoming.where((message) => existing.add(message.id)));
-    hintsUsed = messages.where((message) => message.role == Role.teacher).length;
+    hintsUsed =
+        messages.where((message) => message.role == Role.teacher).length;
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> startRemoteSession(String outline) async {
+  Future<void> startRemoteSession(String outline,
+      {int? assignmentId, String? topic}) async {
     final service = api!;
-    final assignment = await service.assignmentFor(point.id);
+    final assignment = assignmentId ?? await service.assignmentFor(point.id);
     await service.savePlan(assignment, outline);
     final session = await service.start(assignment, basis.name);
-    final history = await service.history(session);
+    await _resumeRemote(session, topic ?? point.title);
+  }
+
+  Future<void> startPractice(String topic, String requirements) async {
+    final selected = basis.name;
+    if (_pendingPractice
+        case (
+          final String oldTopic,
+          final String oldRequirements,
+          final String oldBasis,
+          _
+        )
+        when (oldTopic, oldRequirements, oldBasis) !=
+            (topic, requirements, selected)) {
+      _pendingPractice = null;
+    }
+    _pendingPractice ??= (topic, requirements, selected, _requestId());
+    final session = await api!
+        .startPractice(topic, requirements, selected, _pendingPractice!.$4);
+    await _resumeRemote(session, topic);
+    _pendingPractice = null;
+  }
+
+  Future<Map?> loadKnowledge({bool initialize = false}) =>
+      api!.knowledge(_remoteSession!, initialize: initialize);
+
+  Future<void> _resumeRemote(int session, String topic) async {
+    final history = await api!.history(session);
+    remoteTopic = topic;
     if (_remoteSession != session) {
       _pendingTurn = null;
       _pendingHint = null;
@@ -106,10 +143,13 @@ class AppState extends ChangeNotifier {
 
   // ---- AI 同学：跨会话保留 ----
   int exp = 35;
-  final Map<String, double> mastery = {for (final c in demoConcepts) c.key: 0.1};
+  final Map<String, double> mastery = {
+    for (final c in demoConcepts) c.key: 0.1
+  };
   final List<String> openQuestions = ['为什么要除以 n−1 求样本方差？'];
   final List<TeachingRecord> history = [
-    const TeachingRecord(title: '期望与方差', date: '11月20日', covered: 3, total: 4, hintsUsed: 1),
+    const TeachingRecord(
+        title: '期望与方差', date: '11月20日', covered: 3, total: 4, hintsUsed: 1),
   ];
   int? lastExamScore;
 
@@ -125,7 +165,8 @@ class AppState extends ChangeNotifier {
 
   int get level => exp ~/ 100 + 1;
   double get levelProgress => (exp % 100) / 100;
-  double get averageMastery => mastery.values.fold(0.0, (a, b) => a + b) / mastery.length;
+  double get averageMastery =>
+      mastery.values.fold(0.0, (a, b) => a + b) / mastery.length;
   bool get allCovered => covered.length == demoConcepts.length;
 
   String get studentStatus {
@@ -156,7 +197,8 @@ class AppState extends ChangeNotifier {
     hintsUsed = 0;
     userTestScore = null;
     sessionActive = true;
-    messages.add(ChatMessage(Role.student, '老师好！今天想听你讲：${point.question} 我先听你讲，不懂的我会问你哦。'));
+    messages.add(ChatMessage(
+        Role.student, '老师好！今天想听你讲：${point.question} 我先听你讲，不懂的我会问你哦。'));
     notifyListeners();
   }
 
@@ -175,7 +217,8 @@ class AppState extends ChangeNotifier {
       if (!flaggedMisconceptions.contains(point.misconceptions.first)) {
         flaggedMisconceptions.add(point.misconceptions.first);
       }
-      messages.add(ChatMessage(Role.student, '咦？可是题目问的是“不一定独立”呀，你这样说我有点糊涂了……能解释一下为什么吗？'));
+      messages.add(ChatMessage(
+          Role.student, '咦？可是题目问的是“不一定独立”呀，你这样说我有点糊涂了……能解释一下为什么吗？'));
       notifyListeners();
       return;
     }
@@ -187,7 +230,8 @@ class AppState extends ChangeNotifier {
     }
 
     final found = demoConcepts
-        .where((c) => !covered.contains(c.key) && c.keywords.any(lower.contains))
+        .where(
+            (c) => !covered.contains(c.key) && c.keywords.any(lower.contains))
         .toList();
     for (final c in found) {
       covered.add(c.key);
@@ -196,11 +240,14 @@ class AppState extends ChangeNotifier {
     }
 
     if (allCovered) {
-      messages.add(ChatMessage(Role.student, '我好像全明白了！协方差为零只说明没有线性相关，独立要求整个分布可分解。你可以结束教学查看报告了。'));
+      messages.add(ChatMessage(
+          Role.student, '我好像全明白了！协方差为零只说明没有线性相关，独立要求整个分布可分解。你可以结束教学查看报告了。'));
     } else if (found.isNotEmpty) {
-      messages.add(ChatMessage(Role.student, '${found.first.ack} ${nextConcept!.followUp}'));
+      messages.add(ChatMessage(
+          Role.student, '${found.first.ack} ${nextConcept!.followUp}'));
     } else {
-      messages.add(ChatMessage(Role.student, '你讲的我记下了，不过我还是有点困惑：${nextConcept!.followUp}'));
+      messages.add(ChatMessage(
+          Role.student, '你讲的我记下了，不过我还是有点困惑：${nextConcept!.followUp}'));
     }
     notifyListeners();
   }
@@ -240,7 +287,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<Concept> get gaps => demoConcepts.where((c) => !covered.contains(c.key)).toList();
+  List<Concept> get gaps =>
+      demoConcepts.where((c) => !covered.contains(c.key)).toList();
 
   void submitUserTest(int score) {
     userTestScore = score;
@@ -257,7 +305,8 @@ class AppState extends ChangeNotifier {
 }
 
 class AppScope extends InheritedNotifier<AppState> {
-  const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
+  const AppScope({super.key, required AppState state, required super.child})
+      : super(notifier: state);
 
   static AppState of(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;

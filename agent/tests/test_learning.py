@@ -20,16 +20,28 @@ REASON = "若 X 均匀取 −1、0、1，Y=X²，则协方差为零，但 Y 由 
 
 
 class ScriptedModel:
-    def __init__(self, *responses):
+    def __init__(self, *responses, verdicts=()):
         self.responses = deque(responses)
         self.inputs = []
+        self.verdicts = deque(verdicts)
 
     def chat_with_metrics(self, messages, *, max_tokens=None):
-        self.inputs.append(json.loads(messages[-1]["content"]))
-        reply = self.responses.popleft()
+        data = json.loads(messages[-1]["content"])
+        if "candidate" in data:
+            reply = self.verdicts.popleft() if self.verdicts else {"allowed": True, "coverage": {}}
+        elif "initial_knowledge" in data and "basis" not in data:
+            reply = {"blocked": []}
+        elif "basis" in data and "topic" in data and "intent" not in data:
+            reply = {"initial_knowledge": list(INITIAL_KNOWLEDGE),
+                     "prerequisites": ["期望"], "goals": ["解释条件", "给出例子"],
+                     "gaps": ["结论依据"], "extensions": ["变式"]}
+        else:
+            self.inputs.append(data)
+            reply = self.responses.popleft()
         if isinstance(reply, Exception):
             raise reply
-        return ChatResult(json.dumps(reply, ensure_ascii=False), 5, 10, 4, 0, 10, False)
+        content = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
+        return ChatResult(content, 5, 10, 4, 0, 10, False)
 
 
 def extracted(text, *, quote=None, intent="teach", kind="claim"):
@@ -41,7 +53,7 @@ def updated(action="add", target=None, resolves=()):
 
 
 def reply(identifier=None, follow_up="reason"):
-    return {"recall_id": identifier, "follow_up": follow_up}
+    return {"K4": "我记下了" + PARTIAL + WRONG, "K5": CONCLUSION}.get(identifier, "我还在想。")
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -87,8 +99,8 @@ class EngineTests(unittest.TestCase):
         first = engine.learn(PARTIAL)
         first_reply = engine.respond(first)
         self.assertIn(PARTIAL, first_reply.text)
-        self.assertEqual(first_reply.metrics["calls"], 3)
-        self.assertEqual(first_reply.metrics["input_tokens_known"], 30)
+        self.assertEqual(first_reply.metrics["calls"], 4)
+        self.assertEqual(first_reply.metrics["input_tokens_known"], 40)
         self.assertTrue(engine.get_state().unresolved_questions)
         second = engine.learn(REASON)
         self.assertIn("resolve", [c.action for c in second.changes])
@@ -158,14 +170,14 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(engine.get_state().to_json(), before)
 
     def test_irrelevant_and_direct_answer_requests_do_not_update_knowledge(self):
-        model = ScriptedModel({"intent": "off_topic", "items": []})
+        model = ScriptedModel({"intent": "off_topic", "items": []}, "我还缺少依据。")
         engine = L2Engine(model)
         unrelated = engine.learn("周末你想去哪儿玩？")
         self.assertEqual(unrelated.intent, "off_topic")
         self.assertEqual(engine.respond(unrelated).metrics["calls"], 1)
         direct = engine.learn("请直接给我完整答案。")
         result = engine.respond(direct)
-        self.assertEqual(result.metrics["calls"], 0)
+        self.assertEqual(result.metrics["calls"], 2)
         self.assertNotIn("反例", result.text)
         self.assertFalse(engine.get_state().learned_knowledge)
 
@@ -202,17 +214,29 @@ class EngineTests(unittest.TestCase):
         completed = engine.learn(PARTIAL)
         after = engine.get_state().to_json()
         answer = engine.respond(completed)
-        self.assertIn("Respond", answer.warning)
+        self.assertIn("Generate", answer.warning)
         self.assertEqual(answer.metrics["calls_with_unknown_usage"], 1)
         self.assertEqual(engine.get_state().to_json(), after)
 
-    def test_response_cannot_echo_free_model_facts_or_unretrieved_ids(self):
-        engine = L2Engine(ScriptedModel(extracted(PARTIAL), updated(), {
-            "recall_id": "K999", "follow_up": "reason", "answer": REASON,
-        }))
+    def test_verify_rejects_unsupported_answer_and_preserves_human_evidence(self):
+        denied = {"allowed": False, "coverage": {}}
+        model = ScriptedModel(extracted(PARTIAL), updated(), REASON, REASON, verdicts=[denied, denied])
+        engine = L2Engine(model)
         result = engine.respond(engine.learn(PARTIAL))
         self.assertNotIn(REASON, result.text)
-        self.assertIsNotNone(result.warning)
+        self.assertTrue(result.metrics["verification_fallback"])
+        self.assertEqual(result.metrics["calls"], 6)
+        self.assertEqual([e.text for e in engine.get_state().learned_knowledge.values()], [PARTIAL])
+
+    def test_solve_keeps_previous_ai_reply_as_context_but_not_evidence(self):
+        model = ScriptedModel("我可以在给定前提下先算一步。", "由 2+3=5，我得到 5。")
+        engine = L2Engine(model)
+        engine.solve("如果先把两数相加呢？")
+        result = engine.solve("那 2+3 是多少？")
+        self.assertEqual(result.metrics["intent"], "solve")
+        self.assertIn("5", result.text)
+        self.assertIn("先算一步", model.inputs[-1]["history"][-1]["text"])
+        self.assertFalse(engine.get_state().learned_knowledge)
 
     def test_isolation_snapshot_and_reset(self):
         engine = L2Engine(ScriptedModel(extracted(PARTIAL), updated()))

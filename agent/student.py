@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from dataclasses import asdict
 
-from ._model import StageError
+from ._model import Calls, StageError
 from .engine import L2Engine, LearningEngine, TOPIC
 from .llm import LLMClient, LLMConfig, LLMError
 
 
-def run(engine: LearningEngine) -> None:
-    print(f"《不懂同学》V0.1｜{TOPIC}")
-    print("我学过数学期望和方差，这道题还不会。输入 /state、/reset 或 /exit。")
+def run(engine: LearningEngine, topic: str = TOPIC) -> None:
+    print(f"《不懂同学》V0.2｜{topic}")
+    print("输入讲解，或让我自己试做。可用命令 /state、/reset、/exit。")
     while True:
         try:
             line = input("老师：")
@@ -62,12 +63,22 @@ def run(engine: LearningEngine) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--topic", default=TOPIC)
+    parser.add_argument("--requirements", default="")
+    parser.add_argument("--basis", choices=("weak", "normal", "strong"), default="normal")
+    args = parser.parse_args()
     try:
         config = LLMConfig.from_env()
+        engine = L2Engine(LLMClient(config))
+        engine.initialize(args.topic, requirements=args.requirements, basis=args.basis)
+        calls = Calls()
+        engine.prepare(calls)
+        print("初始化用量 " + json.dumps(calls.summary(), ensure_ascii=False))
     except LLMError as exc:
         print(f"启动失败：{exc}", file=sys.stderr)
         return 1
-    run(L2Engine(LLMClient(config)))
+    run(engine, args.topic)
     return 0
 
 

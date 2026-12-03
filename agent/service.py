@@ -13,8 +13,10 @@ from concurrent.futures import Future
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from time import perf_counter
 
-from .engine import INITIAL_KNOWLEDGE, L2Engine
+from ._model import Calls
+from .engine import L2Engine
 from .llm import LLMClient, LLMConfig, LLMError, _read_env
 from .snapshot import LIMIT
 
@@ -50,11 +52,11 @@ class TeachingService:
             body.get(name) for name in ("operation", "session_id", "request_id", "history_version")
         )
         assignment, history = body.get("assignment"), body.get("history")
-        if (operation not in ("reply", "evaluate") or type(session) is not int or session < 1
+        if (operation not in ("reply", "evaluate", "prepare") or type(session) is not int or session < 1
                 or not bounded_text(key, 64) or type(version) is not int or version < 0
                 or not isinstance(assignment, dict) or not bounded_text(assignment.get("question"), 4000)
                 or body.get("basis") not in ("weak", "normal", "strong")
-                or not isinstance(history, list) or len(history) > 12
+                or not isinstance(history, list) or len(history) > 32
                 or any(not isinstance(m, dict) or m.get("role") not in ("user", "student", "teacher")
                        or not bounded_text(m.get("text"), 10000) for m in history)
                 or (operation == "reply" and not bounded_text(body.get("text"), 4000))):
@@ -101,8 +103,9 @@ class TeachingService:
     def _run(self, body):
         assignment = body["assignment"]
         engine = L2Engine(self.model)
-        seed = INITIAL_KNOWLEDGE if assignment.get("knowledge_point_id") == "cov-indep" else ()
-        engine.initialize(assignment["question"], seed)
+        engine.initialize(assignment["question"], requirements=assignment.get("requirements", ""),
+                          basis=body["basis"])
+        engine.set_history(body["history"])
         snapshot = body.get("snapshot")
         if snapshot is not None:
             if len(encoded(snapshot)) > LIMIT:
@@ -119,7 +122,12 @@ class TeachingService:
                     f"{len(knowledge.learned_knowledge)} 条待核验的讲解内容，"
                     f"{len(knowledge.unresolved_questions)} 个待回应的问题。"
                     "这份记录仅供复盘，掌握情况请以独立测验和教师复核为准。"}
-        update = engine.learn(body["text"])
+        calls = Calls()
+        started = perf_counter()
+        engine.prepare(calls)
+        if body["operation"] == "prepare":
+            return {"snapshot": engine.export_snapshot(), "metrics": calls.summary()}
+        update = engine.learn(body["text"], calls=calls, started=started)
         reply = engine.respond(update)
         if reply.warning:
             # 与 Flask 的承诺一致：Respond 失败时也不提交这一轮。
@@ -160,7 +168,7 @@ def handler_for(service, key):
                 if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                     raise Problem(415, "expected_json")
                 size = self.headers.get("Content-Length", "")
-                if not size.isdecimal() or len(size) > 7 or not 0 < int(size) <= 2 * LIMIT:
+                if not size.isdecimal() or len(size) > 7 or not 0 < int(size) <= 4 * LIMIT:
                     raise Problem(413, "invalid_size")
                 data = json.loads(self.rfile.read(int(size)))
                 answer = service.handle(data)

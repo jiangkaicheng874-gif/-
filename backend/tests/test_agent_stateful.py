@@ -18,6 +18,9 @@ class StatefulAgentTest(unittest.TestCase):
 
     def fake_agent(self, _url, _key, payload, **_options):
         old = payload["snapshot"]
+        if payload["operation"] == "prepare":
+            return {"snapshot": {"version": 2, "topic": payload["assignment"]["question"],
+                                 "plan": {"goals": ["写出判满条件"]}, "state": {"turn": 0}}}
         if payload["operation"] == "evaluate":
             return {"text": f"已记录 {old['state']['turn']} 轮"}
         return {"text": "我听到了。", "snapshot": {
@@ -71,3 +74,25 @@ class StatefulAgentTest(unittest.TestCase):
         with patch("tutor.request_json", side_effect=self.fake_agent):
             f.call("POST", session + "/messages", f.student, data, expected=201)
         self.assertEqual(self.snapshot(session)["state"]["turn"], 1)
+
+    def test_private_practice_reuses_session_and_stores_plan_before_teaching(self):
+        f = self.fixture
+        data = {"topic": "循环队列如何判满？", "basis": "strong", "request_id": "private-1"}
+        created = f.call("POST", "/practice/sessions", f.student, data, expected=201)
+        self.assertEqual(f.call("POST", "/practice/sessions", f.student, data), created)
+        f.call("POST", "/practice/sessions", f.student, {**data, "basis": "weak"}, expected=409)
+        session = f"/sessions/{created['id']}"
+        f.call("GET", session + "/knowledge", f.peer, expected=404)
+        for token in (f.student, f.peer, f.teacher):
+            f.call("GET", f"/assignments/{created['assignment_id']}", token, expected=404)
+        with patch("tutor.request_json", side_effect=self.fake_agent) as agent:
+            result = f.call("POST", session + "/knowledge", f.student)
+            self.assertEqual(result["basis"], "strong")
+            self.assertEqual(result["state"]["turn"], 0)
+            self.assertEqual(f.call("POST", session + "/knowledge", f.student), result)
+            f.call("POST", session + "/messages", f.student, {"request_id": "turn", "text": "队满时不能入队。"},
+                   expected=201)
+            self.assertEqual(agent.call_count, 2)
+            self.assertEqual(agent.call_args.args[2]["snapshot"]["state"]["turn"], 0)
+            f.call("POST", session + "/finish", f.student)
+            self.assertIn("1 轮", f.call("POST", session + "/evaluation", f.student, expected=201)["text"])
