@@ -14,11 +14,13 @@ class HandwritingDock extends StatefulWidget {
     required this.keyboardVisible,
     required this.onClose,
     this.reference,
+    this.actions,
   });
 
   final InkDocument document;
   final Widget chat;
   final Widget? reference;
+  final WidgetBuilder? actions;
   final bool open;
   final bool recording;
   final bool keyboardVisible;
@@ -41,6 +43,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
         body: SafeArea(
           child: HandwritingPanel(
             document: document,
+            actions: widget.actions,
             onClose: () => Navigator.pop(context),
           ),
         ),
@@ -53,6 +56,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
         document: widget.document,
         onClose: widget.onClose,
         onFullscreen: _fullscreen,
+        actions: widget.actions,
         onResize: resize,
       );
 

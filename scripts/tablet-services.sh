@@ -145,7 +145,7 @@ PYPORT
     sleep 0.1
   done
   [[ "$ready" == 1 ]] || { echo 'Agent 启动超时' >&2; exit 1; }
-  (cd backend && exec "$backend_py" -m flask --app app run --no-debugger --no-reload --host "$host" --port "$port") &
+  (cd backend && PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec "$backend_py" -m flask --app app run --no-debugger --no-reload --host "$host" --port "$port") &
   flask_pid=$!
   for ((i=0; i<50; i++)); do
     kill -0 "$flask_pid" 2>/dev/null || exit 1

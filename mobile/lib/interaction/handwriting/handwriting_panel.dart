@@ -10,12 +10,14 @@ class HandwritingPanel extends StatelessWidget {
     required this.onClose,
     this.onFullscreen,
     this.onResize,
+    this.actions,
   });
 
   final InkDocument document;
   final VoidCallback onClose;
   final VoidCallback? onFullscreen;
   final ValueChanged<double>? onResize;
+  final WidgetBuilder? actions;
 
   Future<void> _confirmClear(BuildContext context) async {
     final confirmed = await showDialog<bool>(
@@ -114,6 +116,7 @@ class HandwritingPanel extends StatelessWidget {
                     selectedIcon: const Icon(Icons.auto_fix_normal,
                         color: AppColors.blue),
                   ),
+                  if (actions != null) actions!(context),
                   _colors(),
                   _widths(),
                   IconButton(

@@ -37,6 +37,9 @@ class ApiClient {
       request('GET', path, query: query);
   Future<dynamic> post(String path, {Object? body}) =>
       request('POST', path, body: body);
+  Future<dynamic> postPng(String path, Uint8List image) => request('POST', path,
+      body: (mime: ContentType('image', 'png'), bytes: image));
+
   Future<dynamic> put(String path, {Object? body}) =>
       request('PUT', path, body: body);
 
@@ -118,7 +121,12 @@ class ApiClient {
     if (sentToken != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $sentToken');
     }
-    if (body is Uint8List) {
+    if (body
+        case (mime: final ContentType mime, bytes: final Uint8List bytes)) {
+      request.headers.contentType = mime;
+      request.contentLength = bytes.length;
+      request.add(bytes);
+    } else if (body is Uint8List) {
       request.headers.contentType = ContentType('audio', 'wav');
       request.contentLength = body.length;
       request.add(body);

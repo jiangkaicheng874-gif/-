@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../interaction/dictation.dart';
+import '../interaction/handwriting/board_flow.dart';
 import '../interaction/handwriting/handwriting_dock.dart';
 import '../interaction/handwriting/ink_document.dart';
 import '../interaction/mac_dictation.dart';
@@ -40,6 +41,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   final _scroll = ScrollController();
   final _playback = VoicePlayback();
   final _board = InkDocument();
+  late final _boardFlow = BoardFlow(_board);
   late final _dictation = widget.dictation ?? Dictation();
   VoiceSettings _voice = const VoiceSettings();
   bool _loaded = false;
@@ -115,6 +117,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     _playback.removeListener(_changed);
     _dictation.removeListener(_changed);
     _playback.dispose();
+    _boardFlow.dispose();
     _board.dispose();
     _dictation.dispose();
     _input.dispose();
@@ -435,6 +438,35 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     setState(() => _boardOpen = !_boardOpen);
   }
 
+  Widget _boardActions(BuildContext context, AppState state) =>
+      ListenableBuilder(
+        listenable: _boardFlow,
+        builder: (context, _) {
+          final ready = _board.strokes.isNotEmpty && !_boardFlow.busy;
+          final api = state.api?.transport;
+          final session = state.remoteSessionId;
+          return Row(children: [
+            TextButton(
+              onPressed: ready && api != null && session != null
+                  ? () => _boardFlow.openReview(context, api, session)
+                  : null,
+              child: Text(_boardFlow.busy
+                  ? '板书处理中…'
+                  : _boardFlow.stale
+                      ? '重新识别'
+                      : '识别板书'),
+            ),
+            TextButton(
+              onPressed: !ready
+                  ? null
+                  : () => _boardFlow.openReview(context, api, session,
+                      manual: true, edit: _boardFlow.current != null),
+              child: Text(_boardFlow.current == null ? '手动转录' : '编辑转录'),
+            ),
+          ]);
+        },
+      );
+
   Widget _composer(AppState state) {
     final quote = _quote;
     return ColoredBox(
@@ -570,6 +602,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           ]),
       body: HandwritingDock(
         document: _board,
+        actions: (context) => _boardActions(context, state),
         open: _boardOpen,
         recording: _recording,
         keyboardVisible: MediaQuery.viewInsetsOf(context).bottom > 0,

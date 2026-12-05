@@ -56,6 +56,8 @@ class InkDocument extends ChangeNotifier {
   double _width = 5;
   bool _penOnly = false;
 
+  int revision = 0;
+
   List<InkStroke> get strokes => _strokes;
   InkTool get tool => _tool;
   ui.Color get color => _color;
@@ -271,6 +273,7 @@ class InkDocument extends ChangeNotifier {
 
   void _replace(List<InkStroke> value) {
     _strokes = List.unmodifiable(value);
+    revision++;
     _completedInk?.dispose();
     _completedInk = null;
   }
@@ -302,6 +305,37 @@ class InkDocument extends ChangeNotifier {
   void _publish() {
     notifyListeners();
     toolsChanged.notifyListeners();
+  }
+
+  Future<Uint8List> exportPng() async {
+    finishGesture();
+    if (strokes.isEmpty) throw StateError('画布为空');
+    final paper = ui.Offset.zero & inkSize;
+    final cropped = strokes
+        .map((stroke) => stroke.bounds)
+        .reduce((a, b) => a.expandToInclude(b))
+        .inflate(24)
+        .intersect(paper);
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+    canvas.translate(-cropped.left, -cropped.top);
+    paint(canvas);
+    final picture = recorder.endRecording();
+    try {
+      final image =
+          await picture.toImage(cropped.width.ceil(), cropped.height.ceil());
+      try {
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (bytes == null) throw StateError('无法导出板书图片');
+        return bytes.buffer
+            .asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
   }
 
   void paint(ui.Canvas canvas) {
