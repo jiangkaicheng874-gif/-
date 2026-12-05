@@ -11,7 +11,11 @@ import 'package:budong_tongxue/pages/prep_page.dart';
 import 'package:budong_tongxue/pages/assignment_detail_page.dart';
 import 'package:budong_tongxue/state/app_state.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:budong_tongxue/interaction/dictation.dart';
+import 'package:budong_tongxue/interaction/mac_dictation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:budong_tongxue/data/api_client.dart';
 
 class _RealHttp extends HttpOverrides {}
 
@@ -66,6 +70,7 @@ Future<void> _load(WidgetTester tester, AppState state) async {
 
 Future<void> _send(WidgetTester tester, String text) async {
   await tester.enterText(find.byKey(const Key('teaching-input')), text);
+  await tester.pump();
   await tester.tap(find.byKey(const Key('teaching-send')));
   await tester.pump();
 }
@@ -103,6 +108,47 @@ void main() {
   });
 
   final base = Platform.environment['LIVE_TEACHING_BASE_URL'];
+  final wavPath = Platform.environment['LIVE_DICTATION_WAV'];
+  testWidgets('Flutter 上传录音到 Mac Whisper，返回草稿且会话消息不增加', (tester) async {
+    const channel = MethodChannel('budong/teaching_recording');
+    final wav = File(wavPath!).readAsBytesSync();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'finish' ? wav : null,
+    );
+    final client = ApiClient(
+      baseUrl: base!,
+      client: HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
+    );
+    final dictation = Dictation(supported: true);
+    addTearDown(client.close);
+    addTearDown(dictation.dispose);
+    await tester.runAsync(() async {
+      final login = await client.post('/auth/login', body: {
+        'username': 'demo_student',
+        'password': 'Demo123456',
+      }) as Map;
+      client.token = login['access_token'] as String;
+      final session = await client.post('/practice/sessions', body: {
+        'topic': '语音输入联调',
+        'requirements': '仅验证转写',
+        'basis': 'normal',
+        'request_id': 'dictation-${DateTime.now().microsecondsSinceEpoch}',
+      }) as Map;
+      final sessionId = session['id'] as int;
+      final before = await client.get('/sessions/$sessionId/messages');
+      final drafts = <String>[];
+      for (var i = 0; i < 2; i++) {
+        await dictation.begin(drafts.add, mac: MacDictation(client, sessionId));
+        expect(dictation.usingMac, isTrue, reason: dictation.diagnostic);
+        await dictation.finish();
+        expect(drafts, hasLength(i + 1), reason: dictation.error);
+        expect(drafts.last, contains('为什么'));
+      }
+      expect(await client.get('/sessions/$sessionId/messages'), before);
+    });
+  }, skip: base == null || wavPath == null);
+
   testWidgets('真实 Flutter 页 → Flask → Agent → 回复显示', (tester) async {
     final client =
         HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());

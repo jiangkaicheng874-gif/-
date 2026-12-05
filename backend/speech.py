@@ -7,6 +7,8 @@ import re
 from threading import Lock
 from time import monotonic
 
+from aiohttp import ClientConnectionError, ClientResponseError
+from edge_tts.exceptions import NoAudioReceived, WebSocketError
 from flask import Blueprint, Response, current_app, g
 
 from app import ApiError, authenticated, json_body, own_session, response
@@ -90,9 +92,10 @@ class SpeechService:
             ]
             if not listed:
                 raise ValueError('Empty voice catalog')
-        except Exception:
+        except Exception as exc:
             if cached:
                 return cached[1]
+            current_app.logger.warning('speech stage=catalog cause=%s', type(exc).__name__)
             raise ApiError(503, 'speech_catalog_unavailable', '暂时无法获取微软音色，请稍后重试。') from None
         listed.sort(key=lambda item: (item['id'] not in CHINESE_NAMES, item['locale'], item['name']))
         with self.lock:
@@ -134,9 +137,11 @@ class SpeechService:
             except TimeoutError:
                 raise ApiError(503, 'speech_busy', '同一段语音仍在合成，请稍后重试。') from None
         try:
-            if not any(row['id'] == voice for row in self.voices()):
+            # Common built-in voices can be synthesized even when the separate
+            # voice-list endpoint is unavailable. Other IDs still use the catalog.
+            if voice not in CHINESE_NAMES and not any(row['id'] == voice for row in self.voices()):
                 raise ApiError(400, 'unknown_voice', '该音色当前不可用。')
-            audio = asyncio.run(asyncio.wait_for(self.provider.synthesize(text, voice, rate, pitch), 16))
+            audio = asyncio.run(self._synthesize(text, voice, rate, pitch))
             with self.lock:
                 if len(audio) <= self.max_bytes:
                     self.cache[key] = (monotonic() + 3600, audio)
@@ -146,12 +151,39 @@ class SpeechService:
             job.set_result(audio)
             return audio, False
         except Exception as exc:
-            problem = exc if isinstance(exc, ApiError) else ApiError(502, 'speech_unavailable', '语音合成暂不可用，文字回复仍可查看。')
+            if isinstance(exc, ApiError):
+                problem = exc
+            else:
+                code = 'speech_upstream_timeout' if isinstance(exc, TimeoutError) else 'speech_upstream_failed'
+                current_app.logger.warning(
+                    'speech stage=upstream voice=%s cause=%s status=%s chars=%d',
+                    voice, type(exc).__name__, getattr(exc, 'status', '-'), len(text),
+                )
+                problem = ApiError(502, code, '微软语音合成未完成，可以重试或试听另一种音色。')
             job.set_exception(problem)
             raise problem from None
         finally:
             with self.lock:
                 self.pending.pop(key, None)
+
+
+    async def _synthesize(self, text, voice, rate, pitch):
+        started = monotonic()
+        try:
+            return await asyncio.wait_for(self.provider.synthesize(text, voice, rate, pitch), 13)
+        except (NoAudioReceived, WebSocketError, ClientConnectionError, ClientResponseError, TimeoutError) as exc:
+            status = getattr(exc, 'status', None)
+            remaining = 17 - (monotonic() - started)
+            if (status and status not in (403, 408, 429) and status < 500) or remaining < 4:
+                raise
+            current_app.logger.warning(
+                'speech stage=retry voice=%s cause=%s status=%s',
+                voice, type(exc).__name__, status,
+            )
+            await asyncio.sleep(0.2)
+            return await asyncio.wait_for(
+                self.provider.synthesize(text, voice, rate, pitch), remaining - 0.2,
+            )
 
 
 speech_api = Blueprint('speech', __name__, url_prefix='/api/v1')
@@ -177,8 +209,21 @@ def synthesize(text):
             or type(rate) is not int or not -35 <= rate <= 35
             or type(pitch) is not int or not -40 <= pitch <= 40):
         raise ApiError(400, 'invalid_speech_parameters', '音色、语速或音调无效。')
-    audio, hit = service().render(g.user['id'], text, voice, rate, pitch)
-    return Response(audio, mimetype='audio/mpeg', headers={'X-Speech-Cache': 'hit' if hit else 'miss'})
+    started = monotonic()
+    try:
+        audio, hit = service().render(g.user['id'], text, voice, rate, pitch)
+    except ApiError as exc:
+        current_app.logger.warning(
+            'speech stage=failed voice=%s cause=%s elapsed_ms=%d',
+            voice, exc.code, (monotonic() - started) * 1000,
+        )
+        raise
+    elapsed = round((monotonic() - started) * 1000)
+    cache = 'hit' if hit else 'miss'
+    current_app.logger.info('speech stage=ready voice=%s cache=%s elapsed_ms=%d bytes=%d',
+                            voice, cache, elapsed, len(audio))
+    return Response(audio, mimetype='audio/mpeg',
+                    headers={'X-Speech-Cache': cache, 'X-Speech-Time-Ms': str(elapsed)})
 
 
 @speech_api.post('/speech/preview')

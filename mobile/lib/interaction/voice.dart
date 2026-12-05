@@ -1,8 +1,11 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
@@ -62,9 +65,9 @@ class VoiceApi {
   Future<List<Map<String, dynamic>>> voices() async =>
       ((await client.get('/speech/voices')) as List)
           .cast<Map<String, dynamic>>();
-  Future<Uint8List> preview(VoiceSettings voice) =>
+  Future<SpeechAudio> preview(VoiceSettings voice) =>
       client.audio('/speech/preview', voice.request);
-  Future<Uint8List> reply(int session, int message, VoiceSettings voice) =>
+  Future<SpeechAudio> reply(int session, int message, VoiceSettings voice) =>
       client.audio(
           '/sessions/$session/messages/$message/speech', voice.request);
 }
@@ -72,61 +75,182 @@ class VoiceApi {
 enum PlaybackState { idle, loading, playing, paused, complete, failed }
 
 class VoicePlayback extends ChangeNotifier {
-  VoicePlayback({AudioPlayer Function()? createPlayer})
+  VoicePlayback({AudioPlayer Function()? createPlayer, this.writeAndroidFile})
       : _createPlayer = createPlayer ?? AudioPlayer.new;
   final AudioPlayer Function() _createPlayer;
+  final bool? writeAndroidFile;
   AudioPlayer? _audio;
-  StreamSubscription<PlayerState>? _events;
+  Directory? _work;
+  final _subscriptions = <StreamSubscription<dynamic>>[];
+  Timer? _progressDeadline;
   int _generation = 0;
   bool _disposed = false;
+  (Object, SpeechAudio)? _cached;
   Object? selected;
   String? error;
+  String diagnostic = '';
   PlaybackState state = PlaybackState.idle;
 
-  AudioPlayer _player() {
-    if (_audio case final AudioPlayer player) return player;
-    final player = _createPlayer();
-    _audio = player;
-    _events = player.onPlayerStateChanged.listen((value) {
-      if (selected == null || state == PlaybackState.loading) return;
-      switch (value) {
-        case PlayerState.playing:
-          _set(PlaybackState.playing);
-        case PlayerState.paused:
-          _set(PlaybackState.paused);
-        case PlayerState.completed:
-          _set(PlaybackState.complete);
-        default:
-          break;
-      }
-    });
-    return player;
-  }
-
-  void _set(PlaybackState value) {
+  void _set(PlaybackState value, [String? detail]) {
     if (_disposed) return;
+    if (detail != null) diagnostic = detail;
     state = value;
     notifyListeners();
   }
 
-  Future<void> play(Object id, Future<Uint8List> Function() fetch) async {
+  // A generated test tone exercises the same native decoder/output path without
+  // making a request or sending a user's message to any service.
+  Future<void> testOutput() => play('speaker-test', () async {
+        const rate = 16000;
+        const samples = rate ~/ 2;
+        final data = ByteData(44 + samples * 2);
+        void label(int offset, String value) {
+          for (var i = 0; i < value.length; i++) {
+            data.setUint8(offset + i, value.codeUnitAt(i));
+          }
+        }
+
+        label(0, 'RIFF');
+        data.setUint32(4, data.lengthInBytes - 8, Endian.little);
+        label(8, 'WAVEfmt ');
+        data.setUint32(16, 16, Endian.little);
+        data.setUint16(20, 1, Endian.little);
+        data.setUint16(22, 1, Endian.little);
+        data.setUint32(24, rate, Endian.little);
+        data.setUint32(28, rate * 2, Endian.little);
+        data.setUint16(32, 2, Endian.little);
+        data.setUint16(34, 16, Endian.little);
+        label(36, 'data');
+        data.setUint32(40, samples * 2, Endian.little);
+        for (var i = 0; i < samples; i++) {
+          final envelope = math.min(1.0, math.min(i, samples - i) / 150);
+          data.setInt16(
+              44 + i * 2,
+              (6500 * envelope * math.sin(2 * math.pi * 523 * i / rate))
+                  .round(),
+              Endian.little);
+        }
+        return SpeechAudio(data.buffer.asUint8List(), mime: 'audio/wav');
+      });
+
+  Future<void> play(Object id, Future<SpeechAudio> Function() fetch,
+      {Object? cacheKey, String? voice}) async {
     final generation = ++_generation;
+    bool current() => !_disposed && generation == _generation;
     selected = id;
     error = null;
-    _set(PlaybackState.loading);
+    final watch = Stopwatch()..start();
+    final prefix = voice == null ? '' : '$voice · ';
+    _set(PlaybackState.loading, '${prefix}等待音频');
+    var stage = '下载';
     try {
-      await _audio?.stop();
-      final bytes = await fetch();
-      if (generation != _generation || _disposed) return;
-      final player = _player();
-      await player.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      if (generation == _generation) _set(PlaybackState.playing);
-    } catch (e) {
-      if (generation != _generation || _disposed) return;
-      error = e is ApiException ? e.message : '无法播放这段音频，可重新试听。';
-      _set(PlaybackState.failed);
+      await _release();
+      if (!current()) return;
+      final cached = _cached;
+      final local = cached != null && cached.$1 == (cacheKey ?? id);
+      final audio = local ? cached.$2 : await fetch();
+      if (!current()) return;
+      final bytes = audio.bytes;
+      final mp3 = audio.mime == 'audio/mpeg';
+      if (bytes.length < 44 ||
+          (mp3
+              ? !((bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33) ||
+                  (bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0))
+              : audio.mime != 'audio/wav' ||
+                  String.fromCharCodes(bytes.take(4)) != 'RIFF')) {
+        throw const FormatException('invalid_audio');
+      }
+      _cached = (cacheKey ?? id, audio);
+      final elapsed = watch.elapsedMilliseconds;
+      final info = '${prefix}${local ? '平板缓存' : '取音频 ${elapsed}ms'}'
+          '${audio.serverMs == null || local ? '' : ' · 服务端 ${audio.serverMs}ms'}'
+          '${audio.cache == null || local ? '' : ' · 服务端缓存 ${audio.cache}'}'
+          ' · ${bytes.length}B';
+      stage = '准备播放器';
+      _set(PlaybackState.loading, '$info · 正在准备播放器');
+      Source source = BytesSource(bytes, mimeType: audio.mime);
+      if (writeAndroidFile ?? Platform.isAndroid) {
+        final root = await getTemporaryDirectory();
+        final work = await root.createTemp('budong-play-');
+        if (!current()) {
+          await work.delete(recursive: true);
+          return;
+        }
+        _work = work;
+        final file = File('${work.path}/speech.${mp3 ? 'mp3' : 'wav'}');
+        await file.writeAsBytes(bytes, flush: true);
+        if (!current()) return;
+        source = DeviceFileSource(file.path, mimeType: audio.mime);
+      }
+      final player = _audio = _createPlayer();
+      void eventError(Object failure) {
+        if (!current() || state == PlaybackState.failed) return;
+        _progressDeadline?.cancel();
+        error = '播放器报告错误，可先测试本机扬声器。';
+        _set(PlaybackState.failed, '$info · 播放器错误 ${_code(failure)}');
+        unawaited(_release());
+      }
+
+      _subscriptions
+          .add(player.eventStream.listen((_) {}, onError: eventError));
+      _subscriptions.add(player.onPositionChanged.listen((position) {
+        if (!current() ||
+            state != PlaybackState.loading ||
+            position == Duration.zero) {
+          return;
+        }
+        _progressDeadline?.cancel();
+        _set(PlaybackState.playing,
+            '$info · 播放器已推进 ${watch.elapsedMilliseconds - elapsed}ms');
+      }, onError: eventError));
+      _subscriptions.add(player.onPlayerStateChanged.listen((value) {
+        if (!current() || state == PlaybackState.failed) return;
+        if (value == PlayerState.completed) {
+          _progressDeadline?.cancel();
+          _set(PlaybackState.complete, '$info · 播放结束');
+        } else if (value == PlayerState.paused) {
+          _set(PlaybackState.paused);
+        } else if (value == PlayerState.playing &&
+            state == PlaybackState.paused) {
+          _set(PlaybackState.playing);
+        }
+      }, onError: eventError));
+      stage = '启动播放';
+      _progressDeadline = Timer(const Duration(seconds: 8), () {
+        if (current() && state == PlaybackState.loading) {
+          error = '音频已到达，但播放器没有开始播放。请检查媒体音量或蓝牙输出。';
+          _set(PlaybackState.failed, '$info · 播放进度超时');
+          unawaited(_release());
+        }
+      });
+      await player
+          .play(source,
+              volume: 1,
+              ctx: AudioContext(
+                android: const AudioContextAndroid(
+                  contentType: AndroidContentType.speech,
+                  usageType: AndroidUsageType.media,
+                  audioFocus: AndroidAudioFocus.gainTransient,
+                ),
+              ))
+          .timeout(const Duration(seconds: 8));
+    } catch (failure) {
+      if (!current() || state == PlaybackState.failed) return;
+      _progressDeadline?.cancel();
+      error = failure is ApiException
+          ? failure.message
+          : '${stage}失败，可重试或在声音设置测试扬声器。';
+      _set(PlaybackState.failed,
+          '${prefix}$stage · ${_code(failure)} · ${watch.elapsedMilliseconds}ms');
+      await _release();
     }
   }
+
+  static String _code(Object failure) => switch (failure) {
+        ApiException(:final statusCode, :final code) => '$statusCode/$code',
+        PlatformException(:final code) => code,
+        _ => failure.runtimeType.toString(),
+      };
 
   Future<void> pause() => _control((player) => player.pause());
   Future<void> resume() => _control((player) => player.resume());
@@ -135,10 +259,36 @@ class VoicePlayback extends ChangeNotifier {
     final player = _audio;
     if (player == null) return;
     try {
-      await operate(player);
-    } catch (_) {
+      await operate(player).timeout(const Duration(seconds: 3));
+    } catch (failure) {
+      if (_audio != player) return;
       error = '播放状态无法切换，请重新播放。';
-      _set(PlaybackState.failed);
+      _set(PlaybackState.failed, '播放器控制 · ${_code(failure)}');
+      await _release();
+    }
+  }
+
+  Future<void> _release() async {
+    _progressDeadline?.cancel();
+    final subscriptions = _subscriptions.toList();
+    _subscriptions.clear();
+    final player = _audio;
+    final directory = _work;
+    _audio = null;
+    _work = null;
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+    try {
+      await player?.dispose().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // A failed native player must not block a subsequent attempt or dictation.
+    } finally {
+      try {
+        await directory?.delete(recursive: true);
+      } on FileSystemException {
+        // The operating system can clean up remaining temporary audio.
+      }
     }
   }
 
@@ -146,24 +296,16 @@ class VoicePlayback extends ChangeNotifier {
     _generation++;
     selected = null;
     error = null;
-    _set(PlaybackState.idle);
-    try {
-      await _audio?.stop();
-    } catch (_) {
-      final player = _audio;
-      _audio = null;
-      await _events?.cancel();
-      _events = null;
-      await player?.dispose();
-    }
+    _set(PlaybackState.idle, '');
+    await _release();
   }
 
   @override
   void dispose() {
     _disposed = true;
     _generation++;
-    unawaited(_events?.cancel());
-    unawaited(_audio?.dispose());
+    _cached = null;
+    unawaited(_release());
     super.dispose();
   }
 }

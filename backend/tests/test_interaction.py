@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import test_week2
+from edge_tts.exceptions import NoAudioReceived
 from speech import PREVIEW, narration
 
 
@@ -63,6 +64,30 @@ class InteractionTest(unittest.TestCase):
         with patch('tutor.request_json', side_effect=self.fake_agent):
             f.call('POST', session + '/messages', f.student, {'request_id': 'after', 'text': '继续。'}, expected=201)
         self.assertEqual(len(f.call('GET', session + '/messages', f.student)), 5)
+
+    def test_transient_speech_failure_recovers_with_same_voice_without_catalog(self):
+        provider = self.f.app.extensions['teaching_speech'].provider
+        calls = []
+
+        async def interrupted(text, voice, rate, pitch):
+            calls.append((voice, rate, pitch))
+            if len(calls) == 1:
+                raise NoAudioReceived('first stream empty')
+            return b'ID3-test-audio'
+
+        async def no_catalog():
+            raise AssertionError('Cached built-in voice should not need a catalog')
+
+        provider.voices = no_catalog
+        provider.synthesize = interrupted
+        options = {'voice': 'zh-CN-YunxiNeural', 'rate': 0, 'pitch': 0}
+        first = self.audio('/speech/preview', self.f.student, options)
+        repeated = self.audio('/speech/preview', self.f.student, options)
+        self.assertEqual((first.status_code, repeated.status_code), (200, 200))
+        self.assertEqual(first.headers['X-Speech-Cache'], 'miss')
+        self.assertEqual(repeated.headers['X-Speech-Cache'], 'hit')
+        self.assertIn('X-Speech-Time-Ms', first.headers)
+        self.assertEqual(calls, [('zh-CN-YunxiNeural', 0, 0)] * 2)
 
     def test_quote_retry_and_reference(self):
         f = self.f

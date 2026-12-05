@@ -11,7 +11,7 @@ class RichMessage extends StatelessWidget {
   final TextStyle style;
 
   static final _format =
-      RegExp(r'[`*$#|>_~]|\\[([]|(?:^|\n)\s*(?:[-+] |\d+\. )');
+      RegExp(r'[`*$#|>_~]|\\+[([]|(?:^|\n)\s*(?:[-+] |\d+\. )');
   static final _fences = RegExp(
       r'^ {0,3}(`{3,}|~{3,})([^\n]*)\n([\s\S]*?)^ {0,3}\1[~`]*[ \t]*$',
       multiLine: true);
@@ -33,22 +33,75 @@ class RichMessage extends StatelessWidget {
     return matches.isEmpty ? null : matches.join('\n');
   }
 
+  static final _standaloneMath = RegExp(
+    r'^ {0,3}(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*$',
+    multiLine: true,
+  );
+
+  // A second slash sometimes survives model/transport escaping. Normalize only
+  // paired delimiters in prose and preserve existing TeX escapes inside.
+  static String _renderableProse(String prose) =>
+      prose.replaceAllMapped(RegExp(r'(?<!\\)\\\\([\[(])([\s\S]+?)\\\\([\])])'),
+          (m) {
+        final open = m[1]!;
+        final close = m[3]!;
+        if ((open == '(' && close != ')') || (open == '[' && close != ']')) {
+          return m[0]!;
+        }
+        return '\\$open${m[2]}\\$close';
+      });
+
+  static final _plainEquation = RegExp(
+      r'^[ \t]*((?:Cov|Var|E)[(\[][A-Za-z0-9, +\-²³]+[)\]] *=[A-Za-z0-9 \t,()\[\].^²³+×*/−\-]+)[ \t]*$',
+      multiLine: true);
+
+  void _addProse(List<Widget> widgets, String text) {
+    final prose = _renderableProse(text).replaceAllMapped(_plainEquation, (m) {
+      final equation = m[1]!
+          .replaceAll('²', '^{2}')
+          .replaceAll('³', '^{3}')
+          .replaceAll('×', r'\times ')
+          .replaceAll('−', '-')
+          .replaceAll('Cov', r'\operatorname{Cov}')
+          .replaceAll('Var', r'\operatorname{Var}');
+      return '\$\$$equation\$\$';
+    });
+    var start = 0;
+    for (final match in _standaloneMath.allMatches(prose)) {
+      if (match.start > start) {
+        widgets.add(_markdown(prose.substring(start, match.start)));
+      }
+      final source = (match[1] ?? match[2])!.trim();
+      widgets.add(source.length > 1200
+          ? Text(match[0]!, style: style)
+          : Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: _formula(source, style, display: true),
+            ));
+      start = match.end;
+    }
+    if (start < prose.length) widgets.add(_markdown(prose.substring(start)));
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (raw.length > 10000 || !_format.hasMatch(raw))
+    if (raw.length > 10000 ||
+        (!_format.hasMatch(raw) && !_plainEquation.hasMatch(raw))) {
       return Text(raw, style: style);
+    }
     try {
       final widgets = <Widget>[];
       var start = 0;
       for (final fence in _fences.allMatches(raw)) {
-        if (fence.start > start)
-          widgets.add(_markdown(raw.substring(start, fence.start)));
+        if (fence.start > start) {
+          _addProse(widgets, raw.substring(start, fence.start));
+        }
         widgets.add(CodePanel(
             code: fence[3]!.replaceFirst(RegExp(r'\n$'), ''),
             language: fence[2]!.trim()));
         start = fence.end;
       }
-      if (start < raw.length) widgets.add(_markdown(raw.substring(start)));
+      if (start < raw.length) _addProse(widgets, raw.substring(start));
       return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -118,14 +171,17 @@ class _MathBuilder extends MarkdownElementBuilder {
   @override
   Widget visitElementAfterWithContext(BuildContext context, md.Element element,
       TextStyle? preferredStyle, TextStyle? parentStyle) {
-    final original = element.textContent;
-    final formula = Math.tex(original,
-        textStyle: style,
-        mathStyle: display ? MathStyle.display : MathStyle.text,
-        onErrorFallback: (_) => Text(original, style: style));
-    return SingleChildScrollView(
-        scrollDirection: Axis.horizontal, child: formula);
+    return _formula(element.textContent, style, display: display);
   }
+}
+
+Widget _formula(String source, TextStyle style, {required bool display}) {
+  final formula = Math.tex(source,
+      textStyle: style,
+      mathStyle: display ? MathStyle.display : MathStyle.text,
+      onErrorFallback: (_) => SelectableText(source, style: style));
+  return SingleChildScrollView(
+      scrollDirection: Axis.horizontal, child: formula);
 }
 
 class CodePanel extends StatelessWidget {

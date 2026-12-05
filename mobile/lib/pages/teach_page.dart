@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../interaction/dictation.dart';
+import '../interaction/mac_dictation.dart';
 import '../interaction/rich_message.dart';
 import '../interaction/teaching_mascot.dart';
 import '../interaction/teaching_reference.dart';
@@ -42,6 +43,8 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   bool _reduceMotion = false;
   bool _thinking = false;
   bool _sideReference = false;
+  bool _showShortcuts = false;
+  bool _openingMic = false;
   String? _error;
   ChatMessage? _quote;
   (String, ChatMessage?)? _failed;
@@ -49,7 +52,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   bool get _recording =>
       _dictation.recording || _dictation.starting || _dictation.finalizing;
-  bool get _canCompose => !_thinking && !_recording;
+  bool get _canCompose => !_thinking && !_openingMic && !_recording;
 
   @override
   void initState() {
@@ -91,7 +94,13 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      if (_dictation.recording) unawaited(_dictation.finish());
+      if (_dictation.recording) {
+        if (_dictation.usingMac) {
+          _dictation.cancel();
+        } else {
+          unawaited(_dictation.finish());
+        }
+      }
       unawaited(_playback.stop());
     }
   }
@@ -115,24 +124,30 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _record() async {
-    if (_dictation.recording) {
-      await _dictation.finish();
-      return;
-    }
-    if (_thinking || _dictation.starting) return;
+  Future<void> _record(AppState state) async {
+    if (!_canCompose) return;
+    setState(() => _openingMic = true);
     _focus.unfocus();
-    await _playback.stop();
-    if (!mounted) return;
-    await _dictation.begin((transcript) {
+    try {
+      await _playback.stop();
       if (!mounted) return;
-      final draft = _input.text;
-      final combined =
-          draft.trim().isEmpty ? transcript : '$draft\n$transcript';
-      _input.value = TextEditingValue(
-          text: combined,
-          selection: TextSelection.collapsed(offset: combined.length));
-    });
+      final service = state.api;
+      final session = state.remoteSessionId;
+      final mac = service == null || session == null
+          ? null
+          : MacDictation(service.transport, session);
+      await _dictation.begin((transcript) {
+        if (!mounted) return;
+        final draft = _input.text;
+        final combined =
+            draft.trim().isEmpty ? transcript : '$draft\n$transcript';
+        _input.value = TextEditingValue(
+            text: combined,
+            selection: TextSelection.collapsed(offset: combined.length));
+      }, mac: mac);
+    } finally {
+      if (mounted) setState(() => _openingMic = false);
+    }
   }
 
   Future<void> _perform(Future<void> Function() action) async {
@@ -179,6 +194,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           _quote = null;
         }
       });
+      if (fromInput && _input.text.isEmpty) _dictation.clearDraftNotice();
       final latest = state.messages.lastOrNull;
       if (_voice.autoRead &&
           latest != null &&
@@ -194,8 +210,19 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     final session = state.remoteSessionId;
     if (_recording || id == null || session == null || !message.speakable)
       return;
+    final transport = state.api!.transport;
+    final voice = _voice;
     await _playback.play(
-        id, () => VoiceApi(state.api!.transport).reply(session, id, _voice));
+        id, () => VoiceApi(transport).reply(session, id, voice),
+        cacheKey: (
+          transport,
+          session,
+          id,
+          voice.voice,
+          voice.rate,
+          voice.pitch
+        ),
+        voice: voice.voice);
   }
 
   Future<void> _hint(AppState state) => _perform(() async {
@@ -327,26 +354,72 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   Widget _shortcutBar(AppState state) {
     if (!state.onlineTeaching) return const SizedBox.shrink();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Row(children: [
-        for (final item in _shortcuts.entries)
-          Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ActionChip(
-                label: Text(item.key),
-                onPressed: _canCompose
-                    ? () => _send(state, item.value, null, fromInput: false)
-                    : null,
-              )),
-        ActionChip(
-            label: const Text('我来考考你'),
-            onPressed: _canCompose ? _quizDraft : null),
-        const SizedBox(width: 6),
-        ActionChip(
-            label: const Text('大老师提示'),
-            onPressed: _canCompose ? () => _hint(state) : null),
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextButton.icon(
+          onPressed: () => setState(() => _showShortcuts = !_showShortcuts),
+          icon: Icon(_showShortcuts ? Icons.expand_less : Icons.expand_more),
+          label: const Text('讲题快捷指令')),
+      if (_showShortcuts)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(children: [
+            for (final item in _shortcuts.entries)
+              Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ActionChip(
+                    label: Text(item.key),
+                    onPressed: _canCompose
+                        ? () => _send(state, item.value, null, fromInput: false)
+                        : null,
+                  )),
+            ActionChip(
+                label: const Text('我来考考你'),
+                onPressed: _canCompose ? _quizDraft : null),
+            const SizedBox(width: 6),
+            ActionChip(
+                label: const Text('大老师提示'),
+                onPressed: _canCompose ? () => _hint(state) : null),
+          ]),
+        ),
+    ]);
+  }
+
+  Widget _recordingPanel() {
+    final finishing = _dictation.finalizing;
+    final waiting = _dictation.starting || !_dictation.recording;
+    final elapsed = _dictation.elapsed.inSeconds;
+    final title = finishing
+        ? '正在转成文字…'
+        : waiting
+            ? '正在准备麦克风…'
+            : _dictation.full
+                ? '录音已满 60 秒'
+                : '录音中 · $elapsed 秒';
+    final instruction = finishing
+        ? '识别完成后，文字会填入下方输入框。'
+        : _dictation.usingMac
+            ? '讲完后点「完成识别」，由同一局域网的 Mac 转成文字。'
+            : '讲完后点「完成识别」，再检查输入框里的文字。';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: AppText.callout),
+        Text(instruction, style: AppText.footnote),
+        if (_dictation.recording && !_dictation.full)
+          LinearProgressIndicator(value: _dictation.level),
+        if (_dictation.preview.isNotEmpty && !finishing)
+          Text(_dictation.preview,
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+        Wrap(spacing: 8, children: [
+          if (_dictation.recording)
+            FilledButton(
+                onPressed: _dictation.finish, child: const Text('完成识别')),
+          if (_recording)
+            TextButton(
+                onPressed: _dictation.cancel,
+                child: Text(finishing ? '放弃这段' : '取消录音')),
+        ]),
       ]),
     );
   }
@@ -373,26 +446,15 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                         : null,
                     icon: const Icon(Icons.close, size: 18)),
               ),
-            if (_recording)
-              Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Column(children: [
-                    Row(children: [
-                      const Icon(Icons.mic, size: 17),
-                      const SizedBox(width: 8),
-                      Text(_dictation.starting
-                          ? '正在启用麦克风'
-                          : '${_dictation.listening ? '录音中' : '准备继续识别'} · ${_dictation.elapsed.inSeconds} 秒'),
-                      const Spacer(),
-                      TextButton(
-                          onPressed: _dictation.cancel,
-                          child: const Text('取消录音')),
-                    ]),
-                    LinearProgressIndicator(value: _dictation.level),
-                    if (_dictation.preview.isNotEmpty)
-                      Text(_dictation.preview,
-                          maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ])),
+            if (_recording || _openingMic) _recordingPanel(),
+            if (_dictation.hasDraft && !_recording)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child:
+                    Text('文字已填入下方。可以先修改，确认后点「发送文字」。', style: AppText.footnote),
+              ),
+            if (_dictation.error != null)
+              SelectableText(_dictation.diagnostic, style: AppText.footnote),
             if (_dictation.error case final String error)
               Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -428,25 +490,25 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                           borderSide: BorderSide.none),
                     ),
                   )),
-                  if (_dictation.isSupported)
+                  if (_dictation.isSupported && !_recording && !_openingMic)
                     IconButton(
-                        tooltip: _recording ? '结束录音' : '开始录音',
-                        onPressed: _thinking ||
-                                _dictation.starting ||
-                                _dictation.finalizing
-                            ? null
-                            : _record,
-                        icon: Icon(_recording
-                            ? Icons.stop_circle_outlined
-                            : Icons.mic_none)),
-                  IconButton(
-                      key: const Key('teaching-send'),
-                      tooltip: '发送',
-                      onPressed: _canCompose
-                          ? () => _send(state, _input.text, quote)
-                          : null,
-                      icon: const Icon(Icons.send_rounded,
-                          color: AppColors.blue)),
+                        tooltip: '开始录音',
+                        onPressed: _canCompose ? () => _record(state) : null,
+                        icon: const Icon(Icons.mic_none)),
+                  if (!_recording && !_openingMic)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _input,
+                        builder: (context, input, child) => FilledButton(
+                          key: const Key('teaching-send'),
+                          onPressed: _canCompose && input.text.trim().isNotEmpty
+                              ? () => _send(state, input.text, quote)
+                              : null,
+                          child: const Text('发送文字'),
+                        ),
+                      ),
+                    ),
                 ])),
           ])),
     );
@@ -527,6 +589,8 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
             Text(_error!, style: AppText.footnote),
           if (_playback.error case final String error)
             Text(error, style: AppText.footnote),
+          if (_playback.diagnostic.isNotEmpty)
+            SelectableText(_playback.diagnostic, style: AppText.footnote),
           _composer(state),
         ])),
         if (showSide && _reference != null) ...[

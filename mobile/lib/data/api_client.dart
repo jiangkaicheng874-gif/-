@@ -12,6 +12,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+class SpeechAudio {
+  const SpeechAudio(this.bytes,
+      {this.cache, this.serverMs, this.mime = 'audio/mpeg'});
+  final Uint8List bytes;
+  final String? cache;
+  final String? serverMs;
+  final String mime;
+}
+
 class ApiClient {
   ApiClient({required String baseUrl, HttpClient? client})
       : baseUrl = baseUrl.replaceFirst(RegExp(r'/+$'), ''),
@@ -45,7 +54,7 @@ class ApiClient {
     }
   }
 
-  Future<Uint8List> audio(String path, Map<String, dynamic> options) async {
+  Future<SpeechAudio> audio(String path, Map<String, dynamic> options) async {
     try {
       return await _audio(path, options).timeout(const Duration(seconds: 30));
     } on TimeoutException {
@@ -57,7 +66,7 @@ class ApiClient {
     }
   }
 
-  Future<Uint8List> _audio(String path, Map<String, dynamic> options) async {
+  Future<SpeechAudio> _audio(String path, Map<String, dynamic> options) async {
     final sentToken = token;
     final req = await _client.postUrl(Uri.parse('$baseUrl$path'));
     req.followRedirects = false;
@@ -80,13 +89,23 @@ class ApiClient {
     }
     if (res.statusCode == 200 &&
         res.headers.contentType?.mimeType == 'audio/mpeg') {
-      return bytes.takeBytes();
+      return SpeechAudio(bytes.takeBytes(),
+          cache: res.headers.value('x-speech-cache'),
+          serverMs: res.headers.value('x-speech-time-ms'));
     }
-    final json = jsonDecode(utf8.decode(bytes.takeBytes()));
-    final error =
-        json is Map && json['error'] is Map ? json['error'] as Map : {};
-    throw ApiException(res.statusCode, 'speech_failed',
-        error['message']?.toString() ?? '语音暂不可用，文字消息仍然有效。');
+    final status = res.statusCode;
+    final body = bytes.takeBytes();
+    Map error = const {};
+    try {
+      final decoded = jsonDecode(utf8.decode(body));
+      if (decoded is Map && decoded['error'] is Map) {
+        error = decoded['error'] as Map;
+      }
+    } on FormatException {
+      // Preserve the HTTP status even when the response came from a proxy.
+    }
+    throw ApiException(status, error['code']?.toString() ?? 'speech_http',
+        error['message']?.toString() ?? '语音服务响应异常（HTTP $status）。');
   }
 
   Future<dynamic> _exchange(String method, String path, Object? body,
@@ -99,7 +118,11 @@ class ApiClient {
     if (sentToken != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $sentToken');
     }
-    if (body != null) {
+    if (body is Uint8List) {
+      request.headers.contentType = ContentType('audio', 'wav');
+      request.contentLength = body.length;
+      request.add(body);
+    } else if (body != null) {
       request.headers.contentType = ContentType.json;
       request.add(utf8.encode(jsonEncode(body)));
     }

@@ -61,3 +61,9 @@ python3 -m venv .venv
 - 第二周数据库是增量升级。启动时自动执行 `schema.sql` 和 `week2.sql`，保留第一周数据。未配置实验的已有作业沿用讲题模式。
 - 自动化测试覆盖第一周回归以及两组学习闭环、评分与重试、权限、数据库升级、智能体异常和评价入库。HTTP 演示可复现两组流程。
 - Flutter 在线讲题和本仓库 Agent 可按[联调说明](../docs/agent-integration.md)启动；默认模拟模式仍可独立使用。
+
+## 安卓讲题的普通话转写
+
+Mac 可在实例目录的 dictation/ 中配置 whisper.cpp 的可执行文件 whisper-cli 和多语言权重。优先使用 ggml-small-q5_1.bin，只有旧权重时仍可使用 ggml-tiny.bin。模型和程序各自保留在本机，使用平板服务脚本启动 Flask。资源齐备时，讲题页优先经局域网上传一段 WAV 供 Mac 转写。资源缺失时，应用尝试 Android 系统识别。
+
+学生点「完成识别」才上传本段音频，每段上限 60 秒。接口只允许当前讲题会话的学生调用，处理结束后删除临时音频文件。转写结果统一转换为简体中文草稿，由学生编辑后点「发送文字」。Mac 转写不需要云端语音密钥。权重出处见 [whisper.cpp 多语言模型](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-small-q5_1.bin)。

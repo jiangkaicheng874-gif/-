@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/api_client.dart';
 import 'voice.dart';
 
 class VoiceSettingsPage extends StatefulWidget {
@@ -56,7 +57,10 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
       final items = await widget.api.voices();
       if (mounted) setState(() => _catalog = items);
     } catch (e) {
-      if (mounted) setState(() => _catalogError = '$e');
+      if (mounted)
+        setState(() => _catalogError = e is ApiException
+            ? '${e.message}（${e.statusCode}/${e.code}）'
+            : '无法读取音色列表。');
     }
   }
 
@@ -175,16 +179,26 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
           Wrap(spacing: 12, children: [
             OutlinedButton.icon(
                 icon: const Icon(Icons.volume_up_outlined),
-                label: Text(
-                    _playback.state == PlaybackState.loading ? '正在合成…' : '试听'),
+                label: const Text('试听微软音色'),
                 onPressed: _playback.state == PlaybackState.loading
                     ? null
-                    : () => _playback.play(
-                        'preview', () => widget.api.preview(_voice))),
+                    : () {
+                        final voice = _voice;
+                        _playback.play(
+                            'preview', () => widget.api.preview(voice),
+                            voice: voice.voice,
+                            cacheKey: (voice.voice, voice.rate, voice.pitch));
+                      }),
+            OutlinedButton.icon(
+                icon: const Icon(Icons.speaker_outlined),
+                label: const Text('播放本机测试音'),
+                onPressed: _playback.testOutput),
             if (_playback.selected != null)
               TextButton(onPressed: _playback.stop, child: const Text('停止试听')),
           ]),
           if (_playback.error case final String error) Text(error),
+          if (_playback.diagnostic.isNotEmpty)
+            SelectableText(_playback.diagnostic),
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('自动朗读新回复'),

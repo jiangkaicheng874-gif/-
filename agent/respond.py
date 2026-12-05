@@ -111,6 +111,13 @@ def respond(model: Model, *, topic: str, requirements: str, basis: str, intent: 
                      teacher_history=teacher_history)
         prompt = _STUDENT + _GROUNDED
 
+    # Presentation only. Verification still sees the exact candidate and uses
+    # the same evidence and rules as before.
+    prompt += (
+        "\n排版：自然使用 Markdown。已有数学公式时用单个 $ 包裹行内 LaTeX，"
+        "独立公式用单独成行的 $$ 包裹；已有多行代码时用带语言名的三反引号围栏（如 python、cpp、java）。"
+        "排版要求不改变回应的知识范围，也不要求额外添加公式、代码或解答。"
+    )
     stage = "Solve" if intent in ("solve", "answer_request") else "Generate"
     coverage = {}
     rejected = None

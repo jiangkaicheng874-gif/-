@@ -764,14 +764,19 @@ def create_app(config=None):
                 result.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, OPTIONS'
         return result
 
+    from dictation import MacDictation, dictation_api
     from learning import learning_api
     from speech import SpeechService, speech_api
 
     app.extensions['teaching_speech'] = SpeechService(app.config.get('SPEECH_PROVIDER'))
+    app.extensions['teaching_dictation'] = app.config.get('DICTATION_PROVIDER') or MacDictation(
+        Path(app.instance_path) / 'dictation',
+    )
 
     app.register_blueprint(api)
     app.register_blueprint(learning_api)
     app.register_blueprint(speech_api)
+    app.register_blueprint(dictation_api)
     register(app)
     with app.app_context():
         initialize()
