@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../interaction/dictation.dart';
 import '../interaction/handwriting/board_attachment.dart';
+import '../interaction/handwriting/board_draft_store.dart';
+import '../interaction/handwriting/board_review.dart';
 import '../interaction/handwriting/board_flow.dart';
 import '../interaction/handwriting/handwriting_dock.dart';
 import '../interaction/handwriting/ink_document.dart';
@@ -53,6 +55,11 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   bool _showShortcuts = false;
   bool _openingMic = false;
   bool _boardOpen = false;
+  bool _draftRead = false;
+  bool _restoreStarted = false;
+  Timer? _draftTimer;
+  BoardDraftStore? _draft;
+  (int, ConfirmedBoard?)? _lastDraft;
   String? _error;
   ChatMessage? _quote;
   (String, ChatMessage?, Map<String, Object?>?, int?)? _failed;
@@ -74,11 +81,13 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     }
     _playback.addListener(_changed);
     _dictation.addListener(_changed);
+    _boardFlow.addListener(_queueDraft);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _connectDraft();
     if (_loaded) return;
     _loaded = true;
     final auth = AuthScope.maybeOf(context);
@@ -86,6 +95,82 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     unawaited(_loadSettings(auth == null || user == null
         ? null
         : VoicePreferences(auth.api.baseUrl, user.id)));
+  }
+
+  void _connectDraft() {
+    if (_restoreStarted) return;
+    final state = AppScope.of(context);
+    final auth = AuthScope.maybeOf(context);
+    final user = auth?.user;
+    final session = state.remoteSessionId;
+    if (auth == null || user == null || session == null) return;
+    _restoreStarted = true;
+    _draft = BoardDraftStore(auth.api.baseUrl, user.id, session);
+    unawaited(_restoreDraft(_draft!));
+  }
+
+  Future<void> _restoreDraft(BoardDraftStore store) async {
+    final revision = _board.revision;
+    try {
+      final saved = await store.read();
+      if (!mounted ||
+          saved == null ||
+          widget.initialBoard != null ||
+          revision != _board.revision ||
+          _board.strokes.isNotEmpty) return;
+      _board.restore(saved['ink'] as Map);
+      setState(() => _boardOpen = true);
+      final blocks = saved['blocks'];
+      if (blocks is List) {
+        await _boardFlow.restoreReview(
+          blocks.map((item) => BoardBlock.fromJson(item as Map)).toList(),
+          saved['as_teaching'] == true,
+        );
+      }
+    } catch (_) {
+      // A corrupt or incompatible local draft must not prevent a new lesson.
+    } finally {
+      if (mounted) {
+        _draftRead = true;
+        _queueDraft();
+      }
+    }
+  }
+
+  void _queueDraft() {
+    if (!_draftRead || _draft == null) return;
+    final state = (_board.revision, _boardFlow.current);
+    if (_lastDraft == state) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 420), _flushDraft);
+  }
+
+  void _flushDraft() {
+    _draftTimer?.cancel();
+    final store = _draft;
+    if (store == null || !_draftRead) return;
+    final current = _boardFlow.current;
+    final state = (_board.revision, current);
+    if (state == _lastDraft) return;
+    _lastDraft = state;
+    final draft = _board.strokes.isEmpty
+        ? null
+        : {
+            'ink': _board.toJson(),
+            if (current != null) ...{
+              'blocks':
+                  current.review.blocks.map((block) => block.toJson()).toList(),
+              'as_teaching': current.review.asTeaching,
+            },
+          };
+    unawaited(store.save(draft).catchError((Object _) {
+      if (_lastDraft == state) _lastDraft = null;
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('本机草稿保存失败，请先保留当前讲题页。')),
+        );
+      }
+    }));
   }
 
   Future<void> _loadSettings(VoicePreferences? preferences) async {
@@ -108,6 +193,8 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _board.finishGesture();
+      _flushDraft();
       if (_dictation.recording) {
         if (_dictation.usingMac) {
           _dictation.cancel();
@@ -121,6 +208,9 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _boardFlow.removeListener(_queueDraft);
+    _board.finishGesture();
+    _flushDraft();
     WidgetsBinding.instance.removeObserver(this);
     _playback.removeListener(_changed);
     _dictation.removeListener(_changed);

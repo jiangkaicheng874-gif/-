@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:budong_tongxue/data/teaching_api.dart';
 import 'package:budong_tongxue/interaction/rich_message.dart';
+import 'package:budong_tongxue/pages/teach_page.dart';
 import 'package:budong_tongxue/models/models.dart';
 import 'package:budong_tongxue/main.dart';
 import 'package:budong_tongxue/widgets/xiaozhi.dart';
@@ -148,6 +149,83 @@ void main() {
       expect(await client.get('/sessions/$sessionId/messages'), before);
     });
   }, skip: base == null || wavPath == null);
+
+  testWidgets('Flutter 手写画布经真实视觉转录、确认后发给 Agent 并载入板书', (tester) async {
+    tester.view.physicalSize = const Size(1280, 950);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final client =
+        HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
+    final api = TeachingApi(base!, client: client);
+    final state = AppState(api: api);
+    addTearDown(state.dispose);
+    await tester.runAsync(() async {
+      await api.signIn('demo_student', 'Demo123456');
+      await state.startPractice('从手写板复述小算式', '将用户确认的板书作为题设。');
+    });
+    await tester.pumpWidget(
+        AppScope(state: state, child: const MaterialApp(home: TeachPage())));
+    await tester.tap(find.byTooltip('打开手写板'));
+    await tester.pumpAndSettle();
+    final home = tester.getCenter(find.byKey(const Key('handwriting-canvas')));
+    final pointer = await tester.startGesture(home - const Offset(40, 28));
+    await pointer.moveBy(const Offset(22, 0));
+    await pointer.moveBy(const Offset(-24, 39));
+    await pointer.moveBy(const Offset(28, 0));
+    await pointer.up();
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('识别板书'));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await _eventually(tester, () => find.text('核对板书').evaluate().isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsWidgets);
+    await tester.enterText(find.byType(TextField).first, '2+5=9');
+    await tester.pump();
+    await tester.tap(find.text('确认'));
+    await tester.pumpAndSettle();
+    await _eventually(
+        tester, () => find.text('当前消息附带已确认板书').evaluate().isNotEmpty);
+    expect(state.messages.where((message) => message.hasBoard), isEmpty);
+    final input = find.byKey(const Key('teaching-input'));
+    await tester.enterText(input, '我来考考你，请复述板书原式。');
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('teaching-send')));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await _eventually(
+      tester,
+      () =>
+          state.messages.any((message) => message.hasBoard) ||
+          find.textContaining('点此重试').evaluate().isNotEmpty ||
+          find.textContaining('请重试').evaluate().isNotEmpty,
+    );
+    if (!state.messages.any((message) => message.hasBoard)) {
+      final retry = find.textContaining('请重试');
+      if (retry.evaluate().isNotEmpty) {
+        await tester.runAsync(() async {
+          await tester.tap(retry.first);
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        });
+      }
+    }
+    await _eventually(
+        tester, () => state.messages.any((message) => message.hasBoard));
+    final user = state.messages.singleWhere((message) => message.hasBoard);
+    final board = await tester.runAsync(
+      () => api.board(state.remoteSessionId!, user.id!, preview: false),
+    );
+    expect(board!['blocks'][0]['content'], '2+5=9');
+    expect(board['ink']['strokes'], hasLength(1));
+    expect(board['mode'], 'reference');
+    await _eventually(
+        tester, () => find.text('已确认板书 · 题设 / 提问').evaluate().isNotEmpty);
+    expect(state.messages.last.role, Role.student);
+  }, skip: base == null);
 
   testWidgets('真实 Flutter 页 → Flask → Agent → 回复显示', (tester) async {
     final client =

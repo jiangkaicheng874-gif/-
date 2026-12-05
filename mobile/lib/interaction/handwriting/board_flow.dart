@@ -41,6 +41,16 @@ class BoardFlow extends ChangeNotifier {
     };
   }
 
+  Future<void> restoreReview(List<BoardBlock> blocks, bool asTeaching) async {
+    if (blocks.isEmpty || document.strokes.isEmpty) return;
+    final revision = document.revision;
+    final png = await document.exportPng();
+    if (_disposed || document.revision != revision) return;
+    _approved =
+        ConfirmedBoard(png, revision, ReviewedBoard(blocks, asTeaching));
+    notifyListeners();
+  }
+
   void discardConfirmation() {
     _approved = null;
     notifyListeners();
