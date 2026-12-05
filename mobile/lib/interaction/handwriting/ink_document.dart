@@ -307,6 +307,62 @@ class InkDocument extends ChangeNotifier {
     toolsChanged.notifyListeners();
   }
 
+  Map<String, Object?> toJson() {
+    double compact(double x) => (x * 10).round() / 10;
+    return {
+      'version': 1,
+      'width': inkSize.width.toInt(),
+      'height': inkSize.height.toInt(),
+      'strokes': [
+        for (final stroke in _strokes)
+          {
+            'color': stroke.color.toARGB32(),
+            'width': stroke.width,
+            'points': [
+              for (final point in stroke.points)
+                [
+                  compact(point.position.dx),
+                  compact(point.position.dy),
+                  point.pressure
+                ],
+            ],
+          },
+      ],
+    };
+  }
+
+  void restore(Map ink) {
+    if (ink['version'] != 1 || ink['width'] != 1000 || ink['height'] != 680) {
+      throw const FormatException('不支持的画布尺寸');
+    }
+    final rows = ink['strokes'] as List;
+    var count = 0;
+    final strokes = <InkStroke>[];
+    for (final row in rows.cast<Map>()) {
+      final points = <InkPoint>[];
+      for (final point in (row['points'] as List).cast<List>()) {
+        final position = ui.Offset(
+            (point[0] as num).toDouble(), (point[1] as num).toDouble());
+        final pressure = (point[2] as num?)?.toDouble();
+        if (!position.isFinite || (pressure != null && !pressure.isFinite)) {
+          throw const FormatException('笔迹坐标无效');
+        }
+        points.add(InkPoint(_clampPoint(position), pressure));
+      }
+      count += points.length;
+      final width = (row['width'] as num).toDouble();
+      if (points.isEmpty || count > 48000 || width < 1 || width > 20) {
+        throw const FormatException('笔迹过多或格式无效');
+      }
+      strokes.add(InkStroke(ui.Color(row['color'] as int), width, points));
+    }
+    _resetGesture();
+    _undo.clear();
+    _redo.clear();
+    _replace(strokes);
+    _publish();
+  }
+
   Future<Uint8List> exportPng() async {
     finishGesture();
     if (strokes.isEmpty) throw StateError('画布为空');

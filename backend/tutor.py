@@ -85,7 +85,9 @@ def chat_text(config, messages):
 
 
 def recent_dialogue(history, limit=12):
-    return [{'role': row['role'], 'text': row['text']} for row in history[-limit:]]
+    return [{'role': row['role'],
+             'text': row['text'] or ('我发过一张供参考的板书。' if row.get('has_board') else '')}
+            for row in history[-limit:]]
 
 
 def model_reply(config, assignment, basis, history, explanation):

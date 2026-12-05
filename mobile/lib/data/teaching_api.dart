@@ -98,6 +98,19 @@ class TeachingApi {
   Future<List> sendQuoted(int session, String id, String text, int? quoteId) =>
       _send(session, id, text, quoteId);
 
+  Future<List> sendBoard(int session, String id, String text, int? quoteId,
+          Map<String, Object?> board) async =>
+      await _call('POST', '/sessions/$session/messages', {
+        'request_id': id,
+        'text': text,
+        if (quoteId != null) 'quote_message_id': quoteId,
+        'board': board,
+      }) as List;
+
+  Future<Map> board(int session, int message, {required bool preview}) async =>
+      await transport.get('/sessions/$session/messages/$message/board',
+          query: preview ? const {'preview': '1'} : null) as Map;
+
   Future<List> _send(int session, String id, String text, int? quoteId) async =>
       await _call('POST', '/sessions/$session/messages', {
         'request_id': id,

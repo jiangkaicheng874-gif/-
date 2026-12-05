@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,34 @@ class BoardFlow extends ChangeNotifier {
   ConfirmedBoard? get current =>
       _approved?.revision == document.revision ? _approved : null;
   bool get stale => _approved != null && current == null;
+
+  Map<String, Object?> submission(ConfirmedBoard board, String voiceText) {
+    if (!identical(board, current)) throw StateError('板书已变化，请重新确认。');
+    return {
+      'confirmed': true,
+      'png': base64Encode(board.image),
+      'ink': document.toJson(),
+      'blocks': board.review.blocks.map((block) => block.toJson()).toList(),
+      'mode': board.review.asTeaching ? 'teaching' : 'reference',
+      'voice_text': voiceText,
+    };
+  }
+
+  void discardConfirmation() {
+    _approved = null;
+    notifyListeners();
+  }
+
+  void sent(int revision) {
+    final unchanged = document.revision == revision;
+    _approved = null;
+    if (unchanged) {
+      document
+          .restore({'version': 1, 'width': 1000, 'height': 680, 'strokes': []});
+    } else {
+      notifyListeners();
+    }
+  }
 
   Future<void> openReview(BuildContext context, ApiClient? client, int? session,
       {bool manual = false, bool edit = false}) async {

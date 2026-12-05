@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../interaction/dictation.dart';
+import '../interaction/handwriting/board_attachment.dart';
 import '../interaction/handwriting/board_flow.dart';
 import '../interaction/handwriting/handwriting_dock.dart';
 import '../interaction/handwriting/ink_document.dart';
@@ -22,8 +23,9 @@ import 'knowledge_panel.dart';
 import 'report_page.dart';
 
 class TeachPage extends StatefulWidget {
-  const TeachPage({super.key, this.dictation});
+  const TeachPage({super.key, this.dictation, this.initialBoard});
   final Dictation? dictation;
+  final Map? initialBoard;
   @override
   State<TeachPage> createState() => _TeachPageState();
 }
@@ -53,7 +55,9 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   bool _boardOpen = false;
   String? _error;
   ChatMessage? _quote;
-  (String, ChatMessage?)? _failed;
+  (String, ChatMessage?, Map<String, Object?>?, int?)? _failed;
+  (ConfirmedBoard, String, Map<String, Object?>)? _boardShipment;
+  String? _voicePrefix;
   Future<Map>? _reference;
 
   bool get _recording =>
@@ -64,6 +68,10 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.initialBoard case final Map ink) {
+      _board.restore(ink);
+      _boardOpen = true;
+    }
     _playback.addListener(_changed);
     _dictation.addListener(_changed);
   }
@@ -146,7 +154,12 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           : MacDictation(service.transport, session);
       await _dictation.begin((transcript) {
         if (!mounted) return;
-        final draft = _input.text;
+        final draft = _input.text.trimRight();
+        final previous = _voicePrefix;
+        if (previous == null ||
+            (previous.isNotEmpty && !draft.startsWith('$previous\n'))) {
+          _voicePrefix = draft;
+        }
         final combined =
             draft.trim().isEmpty ? transcript : '$draft\n$transcript';
         _input.value = TextEditingValue(
@@ -177,20 +190,22 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   }
 
   Future<void> _send(AppState state, String raw, ChatMessage? quote,
-      {bool fromInput = true}) async {
+      {bool fromInput = true,
+      Map<String, Object?>? board,
+      int? revision}) async {
     final text = raw.trim();
-    if (text.isEmpty || !_canCompose) return;
+    if ((text.isEmpty && board == null) || !_canCompose) return;
     final previous = state.messages.lastOrNull?.id;
     await _perform(() async {
       try {
         if (state.onlineTeaching) {
-          await state.sendRemote(text, quoteId: quote?.id);
+          await state.sendRemote(text, quoteId: quote?.id, board: board);
         } else {
           await Future<void>.delayed(const Duration(milliseconds: 350));
           if (mounted) state.send(text);
         }
       } catch (_) {
-        if (mounted) setState(() => _failed = (text, quote));
+        if (mounted) setState(() => _failed = (text, quote, board, revision));
         rethrow;
       }
       if (!mounted) return;
@@ -200,8 +215,13 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
         if (fromInput && _input.text.trim() == text) {
           _input.clear();
           _quote = null;
+          _voicePrefix = null;
         }
       });
+      if (revision != null) {
+        _boardFlow.sent(revision);
+        _boardShipment = null;
+      }
       if (fromInput && _input.text.isEmpty) _dictation.clearDraftNotice();
       final latest = state.messages.lastOrNull;
       if (_voice.autoRead &&
@@ -438,6 +458,53 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     setState(() => _boardOpen = !_boardOpen);
   }
 
+  Future<void> _submitBoard(AppState state) async {
+    final board = _boardFlow.current;
+    if (board == null || !state.onlineTeaching || !_canCompose) return;
+    final text = _input.text.trim();
+    final prefix = _voicePrefix;
+    final voice = prefix == null
+        ? ''
+        : prefix.isEmpty
+            ? text
+            : text.startsWith('$prefix\n')
+                ? text.substring(prefix.length + 1)
+                : '';
+    final previous = _boardShipment;
+    final payload = previous != null &&
+            identical(previous.$1, board) &&
+            previous.$2 == voice
+        ? previous.$3
+        : _boardFlow.submission(board, voice);
+    _boardShipment = (board, voice, payload);
+    await _send(state, text, _quote, board: payload, revision: board.revision);
+  }
+
+  Future<void> _copyBoard(Map ink) async {
+    if (_board.strokes.isNotEmpty) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('用历史板书替换当前草稿？'),
+          content: const Text('可以在复制的笔迹上继续编辑。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('保留当前草稿')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('复制板书')),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    _board.restore(ink);
+    _boardFlow.discardConfirmation();
+    _focus.unfocus();
+    setState(() => _boardOpen = true);
+  }
+
   Widget _boardActions(BuildContext context, AppState state) =>
       ListenableBuilder(
         listenable: _boardFlow,
@@ -446,6 +513,13 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           final api = state.api?.transport;
           final session = state.remoteSessionId;
           return Row(children: [
+            if (_boardFlow.current != null)
+              TextButton(
+                onPressed: ready && _canCompose && session != null
+                    ? () => _submitBoard(state)
+                    : null,
+                child: const Text('发送板书'),
+              ),
             TextButton(
               onPressed: ready && api != null && session != null
                   ? () => _boardFlow.openReview(context, api, session)
@@ -467,7 +541,12 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
         },
       );
 
-  Widget _composer(AppState state) {
+  Widget _composer(AppState state) => ListenableBuilder(
+        listenable: _boardFlow,
+        builder: (_, __) => _composerContent(state),
+      );
+
+  Widget _composerContent(AppState state) {
     final quote = _quote;
     return ColoredBox(
       color: AppColors.card,
@@ -475,6 +554,18 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           top: false,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             _shortcutBar(state),
+            if (state.onlineTeaching && _boardFlow.current != null)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.draw_outlined),
+                title: const Text('当前消息附带已确认板书'),
+                trailing: TextButton(
+                  onPressed: _thinking ? null : _boardFlow.discardConfirmation,
+                  child: const Text('取消附带'),
+                ),
+              )
+            else if (_boardFlow.stale)
+              const Text('板书已有变化，请重新识别或手动核对。', style: AppText.footnote),
             if (quote != null)
               ListTile(
                 dense: true,
@@ -552,10 +643,18 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                         valueListenable: _input,
                         builder: (context, input, child) => FilledButton(
                           key: const Key('teaching-send'),
-                          onPressed: _canCompose && input.text.trim().isNotEmpty
-                              ? () => _send(state, input.text, quote)
-                              : null,
-                          child: const Text('发送文字'),
+                          onPressed: !_canCompose
+                              ? null
+                              : state.onlineTeaching &&
+                                      _boardFlow.current != null
+                                  ? () => _submitBoard(state)
+                                  : input.text.trim().isNotEmpty
+                                      ? () => _send(state, input.text, quote)
+                                      : null,
+                          child: Text(
+                              state.onlineTeaching && _boardFlow.current != null
+                                  ? '发送板书'
+                                  : '发送文字'),
                         ),
                       ),
                     ),
@@ -629,12 +728,14 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                           if (index >= messages.length) {
                             if (failed != null && !_thinking)
                               return ListTile(
-                                title: Text(failed.$1,
+                                title: Text(
+                                    failed.$1.isEmpty ? '手写板书' : failed.$1,
                                     maxLines: 3,
                                     overflow: TextOverflow.ellipsis),
                                 subtitle: Text(_error ?? '消息未发送成功，点此重试。'),
                                 trailing: const Icon(Icons.refresh),
-                                onTap: () => _send(state, failed.$1, failed.$2),
+                                onTap: () => _send(state, failed.$1, failed.$2,
+                                    board: failed.$3, revision: failed.$4),
                               );
                             return const Padding(
                                 padding: EdgeInsets.all(10),
@@ -699,7 +800,20 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textStyle.copyWith(fontSize: 12)),
-                  RichMessage(message.text, style: textStyle),
+                  if (message.hasBoard &&
+                      state.api != null &&
+                      state.remoteSessionId != null)
+                    BoardAttachment(
+                      key: ValueKey(message.id),
+                      api: state.api!,
+                      session: state.remoteSessionId!,
+                      message: message.id!,
+                      text: message.text,
+                      style: textStyle,
+                      onCopy: _copyBoard,
+                    )
+                  else
+                    RichMessage(message.text, style: textStyle),
                   if (message.speakable)
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       IconButton(

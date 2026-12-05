@@ -1,4 +1,6 @@
 import hashlib
+import json
+import logging
 import math
 import os
 import secrets
@@ -6,6 +8,7 @@ import time
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from flask import Blueprint, Flask, current_app, g, request
@@ -25,7 +28,8 @@ ASSIGNMENT_FIELDS = '''a.id, a.class_id, c.course_id, a.title, a.question, a.req
                        a.knowledge_point_id, a.due_at, a.published_at'''
 MESSAGE_FIELDS = '''id, session_id, role, text, source, created_at,
     (SELECT quoted_message_id FROM message_quotes WHERE message_id=messages.id) AS quote_message_id,
-    EXISTS (SELECT 1 FROM verified_speech_messages WHERE message_id=messages.id) AS speakable'''
+    EXISTS (SELECT 1 FROM verified_speech_messages WHERE message_id=messages.id) AS speakable,
+    EXISTS (SELECT 1 FROM teaching_boards WHERE message_id=messages.id) AS has_board'''
 
 
 class ApiError(Exception):
@@ -555,10 +559,15 @@ def list_messages(session_id):
     return response(session_messages(session_id))
 
 
-def previous_turn(session_id, request_id, explanation, quote_id):
+def previous_turn(session_id, request_id, explanation, quote_id, board=None):
     saved = request_messages(session_id, request_id, ('user', 'student'))
-    if saved and (saved[0]['text'], saved[0]['quote_message_id']) != (explanation, quote_id):
-        raise ApiError(409, 'request_id_conflict', '此 request_id 已对应另一条讲解。')
+    if saved:
+        attached = get_db().execute('SELECT fingerprint FROM teaching_boards WHERE message_id=?',
+                                    (saved[0]['id'],)).fetchone() if saved[0]['has_board'] else None
+        original = (saved[0]['text'], saved[0]['quote_message_id'], attached[0] if attached else None)
+        retry = (explanation, quote_id, board.fingerprint if board else None)
+        if original != retry:
+            raise ApiError(409, 'request_id_conflict', '此 request_id 已对应另一条讲解。')
     return saved
 
 
@@ -617,14 +626,21 @@ def teaching_reference(session_id):
 @api.post('/sessions/<id:session_id>/messages')
 @authenticated('student')
 def send_explanation(session_id):
+    from board_storage import (MAX_MESSAGE, context_for_turn, contextual_history, deferred_assets,
+                               insert_board, parse_board, render_confirmed)
+
+    session = own_session(session_id)
+    request.max_content_length = MAX_MESSAGE
     body = json_body()
+    if body.get('board') is None and len(request.get_data()) > current_app.config['MAX_CONTENT_LENGTH']:
+        raise ApiError(413, 'turn_too_large', '讲解内容过长。')
     request_id = field(body, 'request_id', 64)
-    explanation = field(body, 'text', 4000)
+    explanation = field(body, 'text', 4000, allow_empty=body.get('board') is not None)
+    board = parse_board(body.get('board'), explanation)
     quote_id = body.get('quote_message_id')
     if quote_id is not None and (type(quote_id) is not int or not 0 < quote_id < 2**63):
         raise ApiError(400, 'invalid_quote', '引用的消息编号无效。')
-    session = own_session(session_id)
-    saved = previous_turn(session_id, request_id, explanation, quote_id)
+    saved = previous_turn(session_id, request_id, explanation, quote_id, board)
     if saved:
         return response(saved)
     active_session(session)
@@ -635,7 +651,17 @@ def send_explanation(session_id):
         quoted = next((item for item in history if item['id'] == quote_id), None)
         if quoted is None:
             raise ApiError(404, 'quote_not_found', '本会话没有这条引用消息。')
-        quoted_context = quoted['text'][:1200]
+        quoted_context = quoted['text']
+        if quoted['has_board']:
+            attached = get_db().execute(
+                'SELECT transcript FROM teaching_boards WHERE message_id=? AND session_id=?',
+                (quote_id, session_id),
+            ).fetchone()
+            if attached:
+                quoted_context += '\n引用的既有板书：' + render_confirmed(json.loads(attached['transcript']))
+        quoted_context = quoted_context[:1200]
+    agent_text, quoted_context = context_for_turn(explanation, board, quoted_context)
+    model_history = contextual_history(session_id, history)
     verified = False
     config = current_app.config
     mode = config['AI_MODE']
@@ -649,21 +675,32 @@ def send_explanation(session_id):
             raise ApiError(409, 'session_changed', '会话在回复生成前已更新，请重试。') from None
     try:
         if mode == 'agent':
-            reply = agent_reply(config, assignment, session, history, request_id, explanation, snapshot=snapshot, quoted_context=quoted_context)
+            reply = agent_reply(config, assignment, session, model_history, request_id, agent_text, snapshot=snapshot, quoted_context=quoted_context)
             if stateful:
                 reply, proposed_state, verified = reply
         elif mode == 'model':
-            reply = model_reply(config, assignment, session['basis'], history, explanation)
+            reply = model_reply(config, assignment, session['basis'], model_history, agent_text)
         else:
-            reply = mock_reply(assignment, history, explanation)
-    except TutorUnavailable:
-        saved = previous_turn(session_id, request_id, explanation, quote_id)
+            reply = mock_reply(assignment, model_history, agent_text)
+    except TutorUnavailable as exc:
+        cause = exc.__cause__
+        error_type = type(cause).__name__
+        if isinstance(cause, HTTPError):
+            try:
+                code = json.loads(cause.read(2048)).get('error')
+                if isinstance(code, str) and code.replace('_', '').isalnum():
+                    error_type = code[:80]
+            except (ValueError, AttributeError, OSError):
+                pass
+        current_app.logger.warning('teaching turn failed cause=%s upstream_http=%s', error_type,
+                                   getattr(cause, 'code', '-'))
+        saved = previous_turn(session_id, request_id, explanation, quote_id, board)
         if saved:
             return response(saved)
         raise ApiError(502, 'tutor_unavailable', '讲题服务暂时不可用，请重试。') from None
 
-    with write_transaction() as db:
-        saved = previous_turn(session_id, request_id, explanation, quote_id)
+    with deferred_assets() as write, write_transaction() as db:
+        saved = previous_turn(session_id, request_id, explanation, quote_id, board)
         if saved:
             return response(saved)
         active_session(own_session(session_id))
@@ -677,6 +714,9 @@ def send_explanation(session_id):
         if quote_id is not None:
             db.execute('INSERT INTO message_quotes VALUES (?, ?)', (user['id'], quote_id))
             user['quote_message_id'] = quote_id
+        if board is not None:
+            insert_board(db, write, session, user['id'], board)
+            user['has_board'] = 1
         if verified:
             db.execute('INSERT INTO verified_speech_messages VALUES (?)', (student['id'],))
             student['speakable'] = 1
@@ -705,6 +745,7 @@ def request_hint(session_id):
 
 def create_app(config=None):
     app = Flask(__name__)
+    app.logger.setLevel(logging.INFO)
     app.url_map.converters['id'] = RecordID
     app.config.from_mapping(
         DATABASE=os.getenv('APP_DB') or Path(app.instance_path) / 'classmate.sqlite3',
@@ -764,6 +805,7 @@ def create_app(config=None):
                 result.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, OPTIONS'
         return result
 
+    from board_storage import board_api, clean_orphans
     from board_vision import BoardVision, vision_api
     from dictation import MacDictation, dictation_api
     from learning import learning_api
@@ -780,7 +822,9 @@ def create_app(config=None):
     app.register_blueprint(speech_api)
     app.register_blueprint(dictation_api)
     app.register_blueprint(vision_api)
+    app.register_blueprint(board_api)
     register(app)
     with app.app_context():
         initialize()
+        clean_orphans()
     return app

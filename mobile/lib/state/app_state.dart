@@ -26,7 +26,7 @@ class AppState extends ChangeNotifier {
       ? 0
       : DateTime.now().difference(_localStarted!).inMinutes;
   (String, String, String, String, String)? _pendingPractice;
-  (String, int?, String)? _pendingTurn;
+  (String, int?, Map<String, Object?>?, String)? _pendingTurn;
   String? _pendingHint;
 
   String _requestId() {
@@ -44,6 +44,7 @@ class AppState extends ChangeNotifier {
               id: row['id'] as int,
               quoteId: row['quote_message_id'] as int?,
               speakable: row['speakable'] == 1,
+              hasBoard: row['has_board'] == 1,
             ))
         .toList();
     if (replace) messages.clear();
@@ -107,17 +108,24 @@ class AppState extends ChangeNotifier {
     _mergeRemote(history, replace: true);
   }
 
-  Future<void> sendRemote(String text, {int? quoteId}) async {
+  Future<void> sendRemote(String text,
+      {int? quoteId, Map<String, Object?>? board}) async {
     final service = api!;
     final session = _remoteSession!;
-    if (_pendingTurn?.$1 != text || _pendingTurn?.$2 != quoteId) {
-      _pendingTurn = (text, quoteId, _requestId());
+    if (_pendingTurn?.$1 != text ||
+        _pendingTurn?.$2 != quoteId ||
+        _pendingTurn?.$3 != board) {
+      _pendingTurn = (text, quoteId, board, _requestId());
     }
     try {
-      final id = _pendingTurn!.$3;
-      _mergeRemote(quoteId == null
-          ? await service.send(session, id, text)
-          : await service.sendQuoted(session, id, text, quoteId));
+      final id = _pendingTurn!.$4;
+      final results = board != null
+          ? await service.sendBoard(session, id, text, quoteId, board)
+          : quoteId == null
+              ? await service.send(session, id, text)
+              : await service.sendQuoted(session, id, text, quoteId);
+      if (_remoteSession != session || _disposed) return;
+      _mergeRemote(results);
       _pendingTurn = null;
     } on TeachingApiError catch (error) {
       if (error.code == 'session_changed') {

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../interaction/handwriting/board_attachment.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import 'quiz_page.dart';
+import 'teach_page.dart';
 
 class ReportPage extends StatelessWidget {
   const ReportPage({super.key});
@@ -29,6 +31,33 @@ class ReportPage extends StatelessWidget {
               const SizedBox(height: 12),
               if (s.evaluationText != null)
                 SoftCard(child: Text(s.evaluationText!)),
+              if (s.remoteSessionId case final int session)
+                if (s.messages.any((message) => message.hasBoard)) ...[
+                  const SectionHeader('本次教学板书'),
+                  for (final message in s.messages.where((m) => m.hasBoard))
+                    SoftCard(
+                      child: BoardAttachment(
+                        key: ValueKey(message.id),
+                        api: s.api!,
+                        session: session,
+                        message: message.id!,
+                        text: message.text,
+                        style: AppText.callout,
+                        copyLabel: '复制到新讲题',
+                        onCopy: (ink) async {
+                          final topic = s.remoteTopic ?? '板书练习';
+                          await s.startPractice(topic, '根据复制的历史板书继续讲解。');
+                          if (context.mounted) {
+                            await Navigator.push<void>(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => TeachPage(initialBoard: ink),
+                                ));
+                          }
+                        },
+                      ),
+                    ),
+                ],
               if (s.evaluationText == null)
                 FilledButton(
                   onPressed: () async {

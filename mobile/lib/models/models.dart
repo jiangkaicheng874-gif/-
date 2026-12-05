@@ -12,10 +12,11 @@ enum Role { user, student, teacher }
 
 class ChatMessage {
   ChatMessage(this.role, this.text,
-      {this.id, this.quoteId, this.speakable = false});
+      {this.id, this.quoteId, this.speakable = false, this.hasBoard = false});
   final int? id;
   final int? quoteId;
   final bool speakable;
+  final bool hasBoard;
   final Role role;
   final String text;
 }
