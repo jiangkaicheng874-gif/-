@@ -2,7 +2,12 @@ import 'dart:io';
 
 import 'package:budong_tongxue/data/teaching_api.dart';
 import 'package:budong_tongxue/models/models.dart';
+import 'package:budong_tongxue/main.dart';
+import 'package:budong_tongxue/widgets/xiaozhi.dart';
+import 'package:budong_tongxue/widgets/assignment_list.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:budong_tongxue/pages/prep_page.dart';
+import 'package:budong_tongxue/pages/assignment_detail_page.dart';
 import 'package:budong_tongxue/state/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -189,6 +194,80 @@ void main() {
         () => state.messages.where((row) => row.role == Role.user).isNotEmpty);
     expect(state.messages.last.role, Role.student);
     expect(state.messages.last.id, isNotNull);
+    expect(tester.takeException(), isNull);
+  }, skip: base == null);
+
+  testWidgets('整合入口学生与教师登录、作业和教案保存、小知形象及昵称', (tester) async {
+    SharedPreferences.setMockInitialValues({'ai.nickname': '小知'});
+    final connection =
+        HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    Future<void> tapWidget(Finder target,
+        {Duration wait = const Duration(milliseconds: 330)}) async {
+      await tester.ensureVisible(target);
+      await tester.runAsync(() async {
+        await tester.tap(target);
+        await Future<void>.delayed(wait);
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+    }
+
+    Future<void> tap(String label) => tapWidget(find.text(label).first);
+    final assignment = find.descendant(
+        of: find.byType(AssignmentList), matching: find.text('协方差为零与独立性'));
+    await tester
+        .pumpWidget(BudongApp(api: TeachingApi(base!, client: connection)));
+    await _eventually(tester, () => find.text('登录').evaluate().isNotEmpty);
+    await tap('学生');
+    await tap('登录');
+    await _eventually(tester, () => find.text('授课').evaluate().isNotEmpty);
+    expect(find.byType(XiaozhiAvatar), findsWidgets);
+    await tap('授课');
+    await _eventually(tester, () => assignment.evaluate().isNotEmpty);
+    await tapWidget(assignment.first);
+    await _eventually(tester, () => find.text('保存教案').evaluate().isNotEmpty);
+    await _eventually(
+        tester, () => find.byType(TextField).evaluate().isNotEmpty);
+    await tester.enterText(
+        find.byType(TextField).first, '整合版验收：先解释定义，再验证一个反例。');
+    await tester.pump();
+    await tap('保存教案');
+    await _eventually(tester, () => find.text('已保存').evaluate().isNotEmpty);
+    await tap('保存并去讲题');
+    await _eventually(tester, () => find.text('智能备课').evaluate().isNotEmpty);
+    expect(find.text('基础一般'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(PrepPage),
+            matching: find.text('整合版验收：先解释定义，再验证一个反例。')),
+        findsOneWidget);
+    Navigator.of(tester.element(find.byType(PrepPage))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    Navigator.of(tester.element(find.byType(AssignmentDetailPage))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tap('小知');
+    await tap('修改昵称');
+    await tester.enterText(find.byType(TextField).last, '知知');
+    await tap('就叫这个名字');
+    await _eventually(
+        tester, () => find.text('给你的 AI 同学起个名字').evaluate().isEmpty);
+    expect(find.text('知知'), findsWidgets);
+    await tap('退出登录');
+    await _eventually(tester, () => find.text('登录').evaluate().isNotEmpty);
+
+    await tap('教师');
+    await tap('登录');
+    await _eventually(tester, () => find.text('我的作业').evaluate().isNotEmpty);
+    await _eventually(tester, () => assignment.evaluate().isNotEmpty);
+    await tapWidget(assignment.first);
+    await _eventually(tester, () => find.text('学生名单').evaluate().isNotEmpty);
+    expect(find.text('完成情况'), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, skip: base == null);
 }

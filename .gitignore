@@ -18,3 +18,10 @@ __pycache__/
 .DS_Store
 *.keystore
 *.jks
+
+# Windows metadata and local tool output
+Thumbs.db
+Desktop.ini
+.gradle/
+.kotlin/
+/scripts/out/

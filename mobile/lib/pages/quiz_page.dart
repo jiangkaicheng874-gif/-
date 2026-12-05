@@ -35,7 +35,7 @@ class _QuizPageState extends State<QuizPage> {
     final s = AppScope.of(context);
     final correct = _picked.entries.where((e) => _questions[e.key].answer == e.value).length;
     return Scaffold(
-      appBar: AppBar(title: const Text('独立测试')),
+      appBar: AppBar(title: const Text('独立测试 · 演示')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),

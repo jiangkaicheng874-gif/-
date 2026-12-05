@@ -9,7 +9,9 @@ import '../models/models.dart';
 /// 全局状态：AI 同学的连续知识状态 + 当前教学会话。
 /// 未来可将规则引擎替换为后端 / 大模型接口。
 class AppState extends ChangeNotifier {
-  AppState({this.api});
+  AppState({this.api, this.ownsApi = true});
+
+  final bool ownsApi;
 
   final TeachingApi? api;
   bool get onlineTeaching => api != null;
@@ -17,6 +19,11 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
   int? _remoteSession;
   String? remoteTopic;
+  DateTime? _localStarted;
+  int lastSessionMinutes = 0;
+  int get sessionElapsedMinutes => _localStarted == null
+      ? 0
+      : DateTime.now().difference(_localStarted!).inMinutes;
   (String, String, String, String)? _pendingPractice;
   (String, String)? _pendingTurn;
   String? _pendingHint;
@@ -45,10 +52,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> startRemoteSession(String outline,
-      {int? assignmentId, String? topic}) async {
+      {int? assignmentId, String? topic, bool saveOutline = true}) async {
     final service = api!;
     final assignment = assignmentId ?? await service.assignmentFor(point.id);
-    await service.savePlan(assignment, outline);
+    if (saveOutline) await service.savePlan(assignment, outline);
     final session = await service.start(assignment, basis.name);
     await _resumeRemote(session, topic ?? point.title);
   }
@@ -76,7 +83,12 @@ class AppState extends ChangeNotifier {
   Future<Map?> loadKnowledge({bool initialize = false}) =>
       api!.knowledge(_remoteSession!, initialize: initialize);
 
-  Future<void> _resumeRemote(int session, String topic) async {
+  Future<void> openSavedSession(Map<String, dynamic> session) async =>
+      _resumeRemote(session['id'] as int, session['title'] as String,
+          completed: session['status'] == 'completed');
+
+  Future<void> _resumeRemote(int session, String topic,
+      {bool completed = false}) async {
     final history = await api!.history(session);
     remoteTopic = topic;
     if (_remoteSession != session) {
@@ -85,7 +97,7 @@ class AppState extends ChangeNotifier {
     }
     _remoteSession = session;
     evaluationText = null;
-    sessionActive = true;
+    sessionActive = !completed;
     _mergeRemote(history, replace: true);
   }
 
@@ -124,7 +136,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    api?.close();
+    if (ownsApi) api?.close();
     super.dispose();
   }
 
@@ -190,6 +202,7 @@ class AppState extends ChangeNotifier {
   }
 
   void startSession() {
+    _localStarted = DateTime.now();
     messages.clear();
     covered.clear();
     flaggedMisconceptions.clear();
@@ -264,6 +277,7 @@ class AppState extends ChangeNotifier {
   }
 
   void endSession() {
+    lastSessionMinutes = sessionElapsedMinutes;
     if (!sessionActive) return;
     sessionActive = false;
     for (final c in demoConcepts) {

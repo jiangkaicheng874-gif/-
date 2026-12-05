@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/mock_data.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../state/ai_profile_state.dart';
 import '../theme/app_theme.dart';
 import 'knowledge_panel.dart';
 import 'report_page.dart';
@@ -116,12 +117,13 @@ class _TeachPageState extends State<TeachPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    final nickname = AiProfileScope.maybeOf(context)?.nickname ?? '小知';
     final pending = <ChatMessage>[...s.messages];
     return Scaffold(
       appBar: AppBar(
         title: Column(
           children: [
-            Text(s.remoteTopic ?? '教授 小知',
+            Text(s.remoteTopic ?? '教授 $nickname',
                 maxLines: 1, overflow: TextOverflow.ellipsis),
             Text(
               s.onlineTeaching

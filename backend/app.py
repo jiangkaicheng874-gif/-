@@ -489,6 +489,22 @@ def start_session(assignment_id):
         return response(create_teaching_session(db, assignment, basis), 201)
 
 
+@api.get('/sessions')
+@authenticated('student')
+def own_sessions():
+    status = request.args.get('status')
+    filters = {'active': 'AND s.ended_at IS NULL', 'completed': 'AND s.ended_at IS NOT NULL'}
+    if status not in (None, *filters):
+        raise ApiError(400, 'invalid_request', 'status 必须是 active 或 completed。')
+    records = rows(
+        f"""SELECT s.*, a.title FROM teaching_sessions s JOIN assignments a ON a.id=s.assignment_id
+            WHERE s.student_id=? {filters.get(status, '')}
+            ORDER BY s.id DESC LIMIT 50""",
+        (g.user['id'],),
+    )
+    return response([public_session(row) for row in records])
+
+
 @api.get('/sessions/<id:session_id>')
 @authenticated('student')
 def session_details(session_id):

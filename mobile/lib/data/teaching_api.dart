@@ -1,6 +1,6 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+
+import 'api_client.dart';
 
 class TeachingApiError implements Exception {
   const TeachingApiError(this.code, this.message);
@@ -10,63 +10,23 @@ class TeachingApiError implements Exception {
   String toString() => message;
 }
 
-/// Only talks to Flask. Model keys and Agent credentials never enter the app.
+/// Teaching operations and the classwork repository share one API client and token.
 class TeachingApi {
   TeachingApi(String baseUrl, {HttpClient? client})
-      : _base = baseUrl.replaceFirst(RegExp(r'/+$'), ''),
-        _client = client ?? HttpClient();
+      : transport = ApiClient(baseUrl: baseUrl, client: client);
 
-  final String _base;
-  final HttpClient _client;
-  String? _token;
-  bool get isSignedIn => _token != null;
+  final ApiClient transport;
+  bool get isSignedIn => transport.token != null;
 
-  void close() => _client.close(force: true);
+  void close() => transport.close();
 
   Future<dynamic> _call(String method, String path,
       [Map<String, dynamic>? body]) async {
     try {
-      return await _exchange(method, path, body)
-          .timeout(const Duration(seconds: 40));
-    } on TimeoutException {
-      throw const TeachingApiError('timeout', '请求超时，请用原内容重试。');
-    } on IOException {
-      throw const TeachingApiError('unavailable', '无法连接教学服务，请检查网络后重试。');
-    } on FormatException {
-      throw const TeachingApiError('invalid_response', '教学服务返回了无法识别的结果。');
+      return await transport.request(method, path, body: body);
+    } on ApiException catch (error) {
+      throw TeachingApiError(error.code, error.message);
     }
-  }
-
-  Future<dynamic> _exchange(
-      String method, String path, Map<String, dynamic>? body) async {
-    final request = await _client.openUrl(method, Uri.parse('$_base$path'));
-    request.followRedirects = false;
-    final token = _token;
-    if (token != null) {
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-    }
-    if (body != null) {
-      request.headers.contentType = ContentType.json;
-      request.add(utf8.encode(jsonEncode(body)));
-    }
-    final response = await request.close();
-    final data = jsonDecode(await utf8.decoder.bind(response).join());
-    if (data is! Map<String, dynamic>) throw const FormatException();
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300 &&
-        data.containsKey('data')) {
-      return data['data'];
-    }
-    final error = data['error'];
-    if (response.statusCode == 401) _token = null;
-    throw TeachingApiError(
-      error is Map && error['code'] is String
-          ? error['code'] as String
-          : 'http_error',
-      error is Map && error['message'] is String
-          ? error['message'] as String
-          : '教学服务暂不可用。',
-    );
   }
 
   Future<void> signIn(String username, String password) async {
@@ -75,7 +35,7 @@ class TeachingApi {
     if (result['user']['role'] != 'student') {
       throw const TeachingApiError('wrong_role', '请使用学生账号。');
     }
-    _token = result['access_token'] as String;
+    transport.token = result['access_token'] as String;
   }
 
   Future<List> assignments() async =>
@@ -115,6 +75,16 @@ class TeachingApi {
     final result = await _call(
         'POST', '/assignments/$assignment/sessions', {'basis': basis});
     return result['id'] as int;
+  }
+
+  Future<List<Map<String, dynamic>>> sessions(String status) async {
+    try {
+      final data =
+          await transport.get('/sessions', query: {'status': status}) as List;
+      return data.cast<Map<String, dynamic>>();
+    } on ApiException catch (error) {
+      throw TeachingApiError(error.code, error.message);
+    }
   }
 
   Future<List> history(int session) async =>

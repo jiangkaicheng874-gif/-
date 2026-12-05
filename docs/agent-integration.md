@@ -15,17 +15,23 @@ chmod 600 agent/.env
 ```
 
 ```sh
-./scripts/tablet-services.sh
+./scripts/tablet-services.sh start
+./scripts/tablet-services.sh status
+./scripts/tablet-services.sh stop
+./scripts/tablet-services.sh restart
 ```
 
-脚本自动读取 Mac 的 en0 IPv4 地址，在该地址的 8000 端口启动 Flask，关闭调试器和重载。Agent 只监听 127.0.0.1，优先使用 8001，端口被占用时使用空闲端口，两个服务之间使用每次启动重新生成的凭据。在其他 Wi-Fi 接口上，可指定 `TABLET_HOST` 为对应接口的 IPv4 地址。脚本使用独立的 `backend/instance/tablet.sqlite3`，首次启动会填入演示账号和作业。保持 Mac 唤醒；在启动终端按 Ctrl+C 可同时停止服务。
+`run` 在当前终端启动，按 Ctrl+C 停止。桌面启动脚本使用这种方式。切换实验模式可运行
+`AGENT_EXPERIMENT_MODE=B ./scripts/tablet-services.sh restart`，团队平板验收使用默认 C。
+
+脚本自动读取 Mac 的 en0 IPv4 地址，在该地址的 8000 端口启动 Flask，关闭调试器和重载。Agent 只监听 127.0.0.1，优先使用 8001，端口被占用时使用空闲端口，两个服务之间使用每次启动重新生成的凭据。在其他 Wi-Fi 接口上，可指定 `TABLET_HOST` 为对应接口的 IPv4 地址。脚本使用独立的 `backend/instance/tablet.sqlite3`，首次启动会填入演示账号和作业。保持 Mac 唤醒。切换网络后用 restart 重新读取 IP。
 
 ## 手机热点连接
 
 1. 先将 Mac 和安卓平板连上同一个手机热点，再启动上述脚本。终端会显示「平板连接」和实际 IP、端口。默认 Flask 端口为 8000，也可运行 `TABLET_PORT=8080 ./scripts/tablet-services.sh`。
 2. 安装并打开 Debug APK。启动页会自动发现同网的教学服务，并请求 Flask 健康接口。看到「连接成功（Agent 模式）」后点「进入应用」。多台 Mac 同时提供服务时，可点选对应的 IP 和端口。
 3. 若热点屏蔽 Bonjour 广播，可输入 Mac 终端显示的 IPv4 地址和端口，点「测试连接」。点「保存地址」可单独保存，点「进入应用」也会保存。下次打开时优先发现当前网络的服务，未发现时尝试上次保存的地址。
-4. 更换热点后，在 Mac 终端按 Ctrl+C，连上新热点再重启脚本。在应用首页用 Android 系统返回手势回到连接页，点「重新发现」，或手动改地址。原服务器的教学记录保存在 Mac；切换到不同地址后，进入教学时需重新登录。
+4. 更换热点后，在 Mac 终端按 Ctrl+C，连上新热点再重启脚本。从登录页底部的地址或「个人中心 → 连接设置」打开连接页，点「重新发现」，或手动改地址。原服务器的教学记录保存在 Mac；切换到不同地址后，进入教学时需重新登录。
 5. 若手动连接也失败，在平板浏览器打开 `http://<Mac IP>:<端口>/api/v1/health`。检查 Mac 防火墙和热点「客户端隔离」设置。健康检查验证的是 Flask 可达和后端模式，实际模型调用请用一轮讲题验收。
 
 ## 构建与安装
@@ -58,11 +64,22 @@ USB 安装前，在平板开启开发者选项和 USB 调试，解锁并确认�
 - 当前 Flask 对 Agent 的 HTTP 等待默认为 30 秒，Flutter 等待 40 秒。只有模型调用成功的教学回复会以 `model` 来源写入在线会话。
 - 终端调试使用 `agent/.venv/bin/python -m agent.student`。输入 `/state` 查看知识与来源，每轮会显示 Token 和耗时；该终端有自己独立的会话。Python 自动化测试分别位于 `agent/tests` 和 `backend/tests`。Flutter 测试在 `mobile/` 运行 `flutter test`。真实页面测试可指定 `LIVE_TEACHING_BASE_URL`，使用专门的空白演示数据库，避免占用平板验收账号的会话。
 
-## V0.2 教学验收
+## V0.3 教学验收
 
 - 授课页的「教师作业」读取已发布且对当前学生可见的作业。「自由讲题」可输入主题、可选要求和基础档位。每次新建自由讲题使用独立会话，私人主题仅可在所属会话中读取，不进入班级作业或教师报告。
 - 讲题页展开「小知的知识状态」可以在第一轮前初始化并查看前置知识和目标。直接发第一轮时也会自动规划。之后从 SQLite 恢复同一份规划与证据。已有 V0.1 会话升级时保留初始知识 ID 和教学证据，新档位的规划策略在新会话生效。
 - 可以先问「你自己做一下……」，接着讲定义、公式和理由，然后重复同一测试题，比较小知的推导、结论和卡点。知识面板中的覆盖表示存在相关讲解证据，讲解事实仍待核验。
-- 新 API 为 `POST /practice/sessions`（`topic`、`requirements`、`basis`、`request_id`），及 `GET /sessions/:id/knowledge`（读已保存状态）、`POST /sessions/:id/knowledge`（如需则初始化）。既有作业、讲解、提示和结束路径继续可用。
+- 教学 API 包括 `POST /practice/sessions`（`topic`、`requirements`、`basis`、`request_id`），及 `GET /sessions/:id/knowledge`（读已保存状态）、`POST /sessions/:id/knowledge`（如需则初始化）。既有作业、讲解、提示和结束路径继续可用。
 - 终端也支持通用题目，例如 `agent/.venv/bin/python -m agent.student --basis weak --topic '循环队列怎样区分队空与队满？'`。每轮显示模型调用数、Token 和耗时，`/state` 显示带来源的知识。
 - 生成与核验都使用模型。核验可拦截部分未教知识，也可能误放行或过度拦截。连续两次无法核验时输出保守回复。API 故障沿用重试和事务保护。同一会话的近期上下文保留最近 32 条消息，较早的讲解证据由快照保存。
+
+
+## Windows 与 macOS 构建
+
+保持 Gradle Wrapper 的 JAR、`gradlew` 和 `gradlew.bat` 同版本。两端从 Flutter 和 Android SDK 的本机安装生成忽略的 `mobile/android/local.properties`。Flutter 构建从 `mobile/` 执行 `flutter pub get` 和 `flutter build apk --debug`。如 Gradle 需要，使用 SDK Manager 安装目标 Android SDK、NDK 和 CMake。配置 `JAVA_HOME` 及 `ANDROID_HOME` 使用各机器的本地安装。
+
+Mac 使用本页的局域网管理脚本。Windows 可分别以 `agent\.venv\Scripts\python.exe -m agent.service --port 8001 --mode C` 与 `backend\.venv\Scripts\python.exe` 启动服务。Flask 命令需在 `backend/` 下运行，配好 `AI_MODE=agent`、`AI_AGENT_STATEFUL=1`、`AI_AGENT_URL=http://127.0.0.1:8001/teaching`，两端设置同一个本地生成的 `AI_AGENT_API_KEY`。平板可在连接页手动填 Windows 机器的局域网地址。Windows 环境需要团队成员另行真机复验。
+
+V0.3 的首页推荐和课程库来自演示目录，学生报告显示本人服务端讲题记录和评价。暂未接入的功能包括学生端正式测验成绩、掌握度、虚拟考试、前端教师发布表单。教师是否完成的数据来自后端班级进度。第一周前端交付说明保留作历史记录。
+
+学生本人可用 `GET /sessions?status=active` 恢复会话，或用 `status=completed` 查最近 50 条已结束记录。保存数据仍使用原 SQLite 文件。

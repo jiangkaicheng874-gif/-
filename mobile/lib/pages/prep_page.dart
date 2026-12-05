@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../data/api_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -40,9 +41,11 @@ Future<(String, String)?> teachingCredentials(BuildContext context) {
 }
 
 class PrepPage extends StatefulWidget {
-  const PrepPage({super.key, this.free = false, this.assignment});
+  const PrepPage(
+      {super.key, this.free = false, this.assignment, this.savedOutline});
   final bool free;
-  final Map? assignment;
+  final ApiAssignment? assignment;
+  final String? savedOutline;
 
   @override
   State<PrepPage> createState() => _PrepPageState();
@@ -72,8 +75,9 @@ class _PrepPageState extends State<PrepPage> {
           await state.startPractice(_topic.text.trim(), _outline.text.trim());
         } else {
           await state.startRemoteSession(_outline.text.trim(),
-              assignmentId: widget.assignment?['id'] as int?,
-              topic: widget.assignment?['title'] as String?);
+              assignmentId: widget.assignment?.id,
+              topic: widget.assignment?.title,
+              saveOutline: widget.savedOutline == null);
         }
       }
       if (!mounted) return;
@@ -91,6 +95,7 @@ class _PrepPageState extends State<PrepPage> {
   @override
   void initState() {
     super.initState();
+    _outline.text = widget.savedOutline ?? '';
     _outline.addListener(() => setState(() {}));
     _topic.addListener(() => setState(() {}));
   }
@@ -154,15 +159,15 @@ class _PrepPageState extends State<PrepPage> {
                         maxLength: 500,
                         decoration: const InputDecoration(labelText: '教学主题或题目'))
                   else ...[
-                    Text(assignment?['title'] as String? ?? s.point.title,
+                    Text(assignment?.title ?? s.point.title,
                         style: AppText.largeTitle.copyWith(fontSize: 28)),
                     const SizedBox(height: 6),
-                    Text(assignment?['question'] as String? ?? s.point.question,
+                    Text(assignment?.question ?? s.point.question,
                         style: AppText.callout
                             .copyWith(color: AppColors.secondary)),
                     if (assignment != null &&
-                        (assignment['requirements'] as String).isNotEmpty)
-                      Text(assignment['requirements'] as String),
+                        assignment.requirements.isNotEmpty)
+                      Text(assignment.requirements),
                   ],
                   const SectionHeader('你的基础如何？'),
                   SizedBox(
@@ -211,6 +216,7 @@ class _PrepPageState extends State<PrepPage> {
                     child: TextField(
                       controller: _outline,
                       enabled: !_starting,
+                      readOnly: widget.savedOutline != null,
                       maxLength: free ? 1200 : null,
                       minLines: 3,
                       maxLines: 8,
