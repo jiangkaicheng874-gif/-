@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../interaction/dictation.dart';
+import '../interaction/handwriting/handwriting_dock.dart';
+import '../interaction/handwriting/ink_document.dart';
 import '../interaction/mac_dictation.dart';
 import '../interaction/rich_message.dart';
 import '../interaction/teaching_mascot.dart';
@@ -37,6 +39,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   final _focus = FocusNode();
   final _scroll = ScrollController();
   final _playback = VoicePlayback();
+  final _board = InkDocument();
   late final _dictation = widget.dictation ?? Dictation();
   VoiceSettings _voice = const VoiceSettings();
   bool _loaded = false;
@@ -45,6 +48,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   bool _sideReference = false;
   bool _showShortcuts = false;
   bool _openingMic = false;
+  bool _boardOpen = false;
   String? _error;
   ChatMessage? _quote;
   (String, ChatMessage?)? _failed;
@@ -111,6 +115,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     _playback.removeListener(_changed);
     _dictation.removeListener(_changed);
     _playback.dispose();
+    _board.dispose();
     _dictation.dispose();
     _input.dispose();
     _focus.dispose();
@@ -274,7 +279,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   void _showReference(AppState state) {
     final size = MediaQuery.sizeOf(context);
-    if (size.width >= 850 && size.width > size.height) {
+    if (!_boardOpen && size.width >= 850 && size.width > size.height) {
       setState(() {
         _sideReference = !_sideReference;
         if (_sideReference) _reference = _loadReference(state);
@@ -424,6 +429,12 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     );
   }
 
+  void _toggleBoard() {
+    if (_boardOpen) _board.finishGesture();
+    _focus.unfocus();
+    setState(() => _boardOpen = !_boardOpen);
+  }
+
   Widget _composer(AppState state) {
     final quote = _quote;
     return ColoredBox(
@@ -490,6 +501,13 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                           borderSide: BorderSide.none),
                     ),
                   )),
+                  IconButton(
+                    tooltip: _boardOpen ? '收起手写输入' : '打开手写板',
+                    isSelected: _boardOpen,
+                    onPressed: _toggleBoard,
+                    icon: const Icon(Icons.draw_outlined),
+                    selectedIcon: const Icon(Icons.draw, color: AppColors.blue),
+                  ),
                   if (_dictation.isSupported && !_recording && !_openingMic)
                     IconButton(
                         tooltip: '开始录音',
@@ -522,8 +540,10 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     final indexed = {for (final m in messages) m.id: m};
     final failed = _failed;
     final size = MediaQuery.sizeOf(context);
-    final showSide =
-        _sideReference && size.width >= 850 && size.width > size.height;
+    final showSide = !_boardOpen &&
+        _sideReference &&
+        size.width >= 850 &&
+        size.width > size.height;
     final mood = _recording
         ? TeachingMood.listening
         : _thinking
@@ -548,9 +568,16 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                 onPressed: _canCompose ? () => _confirmFinish(state) : null,
                 child: const Text('结束')),
           ]),
-      body: Row(children: [
-        Expanded(
-            child: Column(children: [
+      body: HandwritingDock(
+        document: _board,
+        open: _boardOpen,
+        recording: _recording,
+        keyboardVisible: MediaQuery.viewInsetsOf(context).bottom > 0,
+        onClose: _toggleBoard,
+        reference: showSide && _reference != null
+            ? TeachingReference(load: _reference!)
+            : null,
+        chat: Column(children: [
           TeachingMascot(
               mood: mood, nickname: name, reduceMotion: _reduceMotion),
           if (state.onlineTeaching)
@@ -592,12 +619,8 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           if (_playback.diagnostic.isNotEmpty)
             SelectableText(_playback.diagnostic, style: AppText.footnote),
           _composer(state),
-        ])),
-        if (showSide && _reference != null) ...[
-          const VerticalDivider(width: 1),
-          SizedBox(width: 300, child: TeachingReference(load: _reference!)),
-        ],
-      ]),
+        ]),
+      ),
     );
   }
 

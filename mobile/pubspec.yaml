@@ -1,7 +1,7 @@
 name: budong_tongxue
 description: 不懂同学——AI主动学习系统（Android 客户端原型）
 publish_to: 'none'
-version: 0.3.2+12
+version: 0.3.3+13
 
 environment:
   sdk: ^3.5.0
