@@ -104,13 +104,15 @@ def model_reply(config, assignment, basis, history, explanation):
 
 
 def call_agent(config, operation, assignment, session, history, request_id, explanation=None,
-               *, snapshot=None):
+               *, snapshot=None, quoted_context=None):
     payload = {
         'operation': operation, 'session_id': session['id'], 'request_id': request_id, 'basis': session['basis'],
         'history_version': history[-1]['id'] if history else 0,
         'assignment': {key: assignment[key] for key in ('question', 'requirements', 'knowledge_point_id')},
         'history': recent_dialogue(history, 32 if config.get('AI_AGENT_STATEFUL') else 12),
     }
+    if quoted_context is not None:
+        payload['quoted_context'] = quoted_context
     if explanation is not None:
         payload['text'] = explanation
     try:
@@ -124,14 +126,14 @@ def call_agent(config, operation, assignment, session, history, request_id, expl
             return checked_snapshot(result, None, assignment['question'], prepare=True)
         text = validated_text(result['text'])
         if stateful and operation == 'reply':
-            return text, checked_snapshot(result, snapshot, assignment['question'])
+            return text, checked_snapshot(result, snapshot, assignment['question']), result.get('verified_for_speech') is True
         return text
     except (OSError, HTTPException, ValueError, TypeError, KeyError) as error:
         raise TutorUnavailable from error
 
 
-def agent_reply(config, assignment, session, history, request_id, explanation, *, snapshot=None):
-    return call_agent(config, 'reply', assignment, session, history, request_id, explanation, snapshot=snapshot)
+def agent_reply(config, assignment, session, history, request_id, explanation, *, snapshot=None, quoted_context=None):
+    return call_agent(config, 'reply', assignment, session, history, request_id, explanation, snapshot=snapshot, quoted_context=quoted_context)
 
 
 def teaching_evaluation(config, assignment, session, history):

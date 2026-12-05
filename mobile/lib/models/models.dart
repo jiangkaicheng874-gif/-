@@ -11,8 +11,11 @@ extension BasisLabel on Basis {
 enum Role { user, student, teacher }
 
 class ChatMessage {
-  ChatMessage(this.role, this.text, {this.id});
+  ChatMessage(this.role, this.text,
+      {this.id, this.quoteId, this.speakable = false});
   final int? id;
+  final int? quoteId;
+  final bool speakable;
   final Role role;
   final String text;
 }

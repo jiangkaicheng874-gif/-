@@ -42,10 +42,12 @@ class TeachingApi {
       await _call('GET', '/assignments') as List;
 
   Future<int> startPractice(
-      String topic, String requirements, String basis, String requestId) async {
+      String topic, String requirements, String basis, String requestId,
+      {String outline = ''}) async {
     final result = await _call('POST', '/practice/sessions', {
       'topic': topic,
       'requirements': requirements,
+      if (outline.isNotEmpty) 'lesson_plan': outline,
       'basis': basis,
       'request_id': requestId,
     });
@@ -90,10 +92,21 @@ class TeachingApi {
   Future<List> history(int session) async =>
       await _call('GET', '/sessions/$session/messages') as List;
 
-  Future<List> send(int session, String id, String text) async => await _call(
-      'POST',
-      '/sessions/$session/messages',
-      {'request_id': id, 'text': text}) as List;
+  Future<List> send(int session, String id, String text) =>
+      sendQuoted(session, id, text, null);
+
+  Future<List> sendQuoted(int session, String id, String text, int? quoteId) =>
+      _send(session, id, text, quoteId);
+
+  Future<List> _send(int session, String id, String text, int? quoteId) async =>
+      await _call('POST', '/sessions/$session/messages', {
+        'request_id': id,
+        'text': text,
+        if (quoteId != null) 'quote_message_id': quoteId,
+      }) as List;
+
+  Future<Map> reference(int session) async =>
+      await _call('GET', '/sessions/$session/reference') as Map;
 
   Future<Map> hint(int session, String id) async =>
       await _call('POST', '/sessions/$session/hints', {'request_id': id})

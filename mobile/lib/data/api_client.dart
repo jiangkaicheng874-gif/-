@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 class ApiException implements Exception {
   const ApiException(this.statusCode, this.code, this.message);
@@ -42,6 +43,50 @@ class ApiClient {
     } on FormatException {
       throw const ApiException(0, 'invalid_response', '教学服务返回了无法识别的结果。');
     }
+  }
+
+  Future<Uint8List> audio(String path, Map<String, dynamic> options) async {
+    try {
+      return await _audio(path, options).timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      throw const ApiException(0, 'speech_timeout', '语音请求超时，可以重新播放。');
+    } on IOException {
+      throw const ApiException(0, 'speech_network', '无法连接语音服务。');
+    } on FormatException {
+      throw const ApiException(0, 'speech_response', '语音服务返回的数据不可读。');
+    }
+  }
+
+  Future<Uint8List> _audio(String path, Map<String, dynamic> options) async {
+    final sentToken = token;
+    final req = await _client.postUrl(Uri.parse('$baseUrl$path'));
+    req.followRedirects = false;
+    req.headers.contentType = ContentType.json;
+    if (sentToken != null) {
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $sentToken');
+    }
+    req.add(utf8.encode(jsonEncode(options)));
+    final res = await req.close();
+    if (res.statusCode == 401 && sentToken != null && token == sentToken) {
+      token = null;
+      onUnauthorized?.call();
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in res) {
+      if (bytes.length + chunk.length > 2 * 1024 * 1024) {
+        throw const FormatException('Audio size limit');
+      }
+      bytes.add(chunk);
+    }
+    if (res.statusCode == 200 &&
+        res.headers.contentType?.mimeType == 'audio/mpeg') {
+      return bytes.takeBytes();
+    }
+    final json = jsonDecode(utf8.decode(bytes.takeBytes()));
+    final error =
+        json is Map && json['error'] is Map ? json['error'] as Map : {};
+    throw ApiException(res.statusCode, 'speech_failed',
+        error['message']?.toString() ?? '语音暂不可用，文字消息仍然有效。');
   }
 
   Future<dynamic> _exchange(String method, String path, Object? body,

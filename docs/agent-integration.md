@@ -83,3 +83,24 @@ Mac 使用本页的局域网管理脚本。Windows 可分别以 `agent\.venv\Scr
 V0.3 的首页推荐和课程库来自演示目录，学生报告显示本人服务端讲题记录和评价。暂未接入的功能包括学生端正式测验成绩、掌握度、虚拟考试、前端教师发布表单。教师是否完成的数据来自后端班级进度。第一周前端交付说明保留作历史记录。
 
 学生本人可用 `GET /sessions?status=active` 恢复会话，或用 `status=completed` 查最近 50 条已结束记录。保存数据仍使用原 SQLite 文件。
+
+## V0.3.1 语音和讲题交互
+
+在已有 Flask 虚拟环境中更新依赖，然后重启服务器：
+
+```sh
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+./scripts/tablet-services.sh restart
+```
+
+Android 讲题框可按麦克风开始听写，暂停时尝试通过系统识别服务分段续接。可以取消录音，结束后结果并入原草稿，手动修改和发送。完整程度依赖平板安装的语言包、厂商识别服务和网络，个别设备会在短暂停顿后关麦或略过分段边界的发音。应用不保存音频文件。
+
+「个人中心 → 声音设置」支持浏览微软实时音色、按语言和性别筛选、试听、调整语速音调与自动朗读。需要点击「保存」。配置持久化在当前设备上，按后端地址、账号和小知角色隔离。
+
+- `GET /api/v1/speech/voices` 返回当前供应商音色目录。
+- `POST /api/v1/speech/preview` 只合成统一试听语句。
+- `POST /api/v1/sessions/:id/messages/:message_id/speech` 只合成会话所有者可访问的、已交付且带 C 模式核验记录的小知回复。历史消息仍可查看，升级前未记录核验标记的消息不可播放。音频接口只接受 `voice`、`rate`、`pitch`，响应是 MP3 数据。
+- `GET /api/v1/sessions/:id/reference` 返回原题、要求、已保存教案和当前教学目标。自由讲题可选填 `lesson_plan`。
+- 提交消息可带 `quote_message_id`。引用必须来自同一会话，单独保存。只有用户新输入进入本轮 Reflect 证据处理。重试复用原 `request_id` 与引用。引用或音频接口失败有各自的提示。
+
+从 Mac 构建可分享的 Debug APK 时，在仓库根目录运行 `./scripts/build-private-debug-apk.sh`。脚本使用虚拟源码 URI 并关闭 Debug 核心文件的源码嵌入，保留 Debug 签名和局域网调试权限。Flutter Inspector 的源码定位有所减少。

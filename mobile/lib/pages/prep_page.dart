@@ -54,6 +54,7 @@ class PrepPage extends StatefulWidget {
 class _PrepPageState extends State<PrepPage> {
   final TextEditingController _outline = TextEditingController();
   final _topic = TextEditingController();
+  final _practicePlan = TextEditingController();
   bool _starting = false;
 
   Future<void> _start(AppState state) async {
@@ -72,7 +73,8 @@ class _PrepPageState extends State<PrepPage> {
         }
         if (!mounted) return;
         if (widget.free) {
-          await state.startPractice(_topic.text.trim(), _outline.text.trim());
+          await state.startPractice(_topic.text.trim(), _outline.text.trim(),
+              outline: _practicePlan.text.trim());
         } else {
           await state.startRemoteSession(_outline.text.trim(),
               assignmentId: widget.assignment?.id,
@@ -104,6 +106,7 @@ class _PrepPageState extends State<PrepPage> {
   void dispose() {
     _outline.dispose();
     _topic.dispose();
+    _practicePlan.dispose();
     super.dispose();
   }
 
@@ -209,6 +212,18 @@ class _PrepPageState extends State<PrepPage> {
                             width: double.infinity,
                             child:
                                 _bullets(s.point.tips, dot: AppColors.green))),
+                  ],
+                  if (free) ...[
+                    const SectionHeader('我的教案（可选）'),
+                    TextField(
+                      controller: _practicePlan,
+                      enabled: !_starting,
+                      maxLength: 4000,
+                      minLines: 2,
+                      maxLines: 5,
+                      decoration:
+                          const InputDecoration(hintText: '写下教学步骤，讲题中可以随时查看。'),
+                    ),
                   ],
                   SectionHeader(free ? '教学要求（可选）' : '我的讲解提纲'),
                   const SizedBox(height: 10),

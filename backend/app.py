@@ -23,7 +23,9 @@ TOKEN_LIFETIME = 7 * 24 * 60 * 60
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(16))
 ASSIGNMENT_FIELDS = '''a.id, a.class_id, c.course_id, a.title, a.question, a.requirements,
                        a.knowledge_point_id, a.due_at, a.published_at'''
-MESSAGE_FIELDS = 'id, session_id, role, text, source, created_at'
+MESSAGE_FIELDS = '''id, session_id, role, text, source, created_at,
+    (SELECT quoted_message_id FROM message_quotes WHERE message_id=messages.id) AS quote_message_id,
+    EXISTS (SELECT 1 FROM verified_speech_messages WHERE message_id=messages.id) AS speakable'''
 
 
 class ApiError(Exception):
@@ -435,18 +437,20 @@ def start_practice():
     body = json_body()
     topic = field(body, 'topic', 500)
     requirements = field(body, 'requirements', 1200, default='', allow_empty=True)
+    outline = field(body, 'lesson_plan', 4000, default='', allow_empty=True)
     basis = teaching_basis(body)
     request_id = field(body, 'request_id', 64)
     student_id = g.user['id']
     with write_transaction() as db:
         existing = db.execute(
-            """SELECT s.*, a.question, a.requirements FROM private_teaching_topics p
+            """SELECT s.*, a.question, a.requirements, COALESCE(lp.content, '') AS outline FROM private_teaching_topics p
                JOIN teaching_sessions s ON s.assignment_id=p.assignment_id
                JOIN assignments a ON a.id=p.assignment_id
+               LEFT JOIN lesson_plans lp ON lp.assignment_id=p.assignment_id AND lp.student_id=p.student_id
                WHERE p.student_id=? AND p.request_id=?""", (student_id, request_id),
         ).fetchone()
         if existing is not None:
-            if (existing['question'], existing['requirements'], existing['basis']) != (topic, requirements, basis):
+            if (existing['question'], existing['requirements'], existing['basis'], existing['outline']) != (topic, requirements, basis, outline):
                 raise ApiError(409, 'request_id_conflict', '此请求编号已对应另一个主题。')
             return response(public_session(own_session(existing['id'])))
         # Negative IDs reserve an internal course/class owned by an account with no usable password.
@@ -458,6 +462,9 @@ def start_practice():
                VALUES (-1, ?, ?, ?, ?)""", (topic, topic, requirements, utc_now()),
         ).lastrowid
         db.execute('INSERT INTO private_teaching_topics VALUES (?, ?, ?)', (assignment_id, student_id, request_id))
+        if outline:
+            db.execute('INSERT INTO lesson_plans VALUES (?, ?, ?, ?)',
+                       (assignment_id, student_id, outline, utc_now()))
         return response(create_teaching_session(db, {'id': assignment_id, 'question': topic}, basis), 201)
 
 
@@ -548,9 +555,9 @@ def list_messages(session_id):
     return response(session_messages(session_id))
 
 
-def previous_turn(session_id, request_id, explanation):
+def previous_turn(session_id, request_id, explanation, quote_id):
     saved = request_messages(session_id, request_id, ('user', 'student'))
-    if saved and saved[0]['text'] != explanation:
+    if saved and (saved[0]['text'], saved[0]['quote_message_id']) != (explanation, quote_id):
         raise ApiError(409, 'request_id_conflict', '此 request_id 已对应另一条讲解。')
     return saved
 
@@ -589,19 +596,47 @@ def session_knowledge(session_id):
                      'goals': plan['goals'] if plan else [], 'coverage': snapshot.get('coverage', {})})
 
 
+@api.get('/sessions/<id:session_id>/reference')
+@authenticated('student')
+def teaching_reference(session_id):
+    session = own_session(session_id)
+    assignment = session_assignment(session)
+    db = get_db()
+    saved = db.execute('SELECT content FROM lesson_plans WHERE assignment_id=? AND student_id=?',
+                       (assignment['id'], session['student_id'])).fetchone()
+    latest = db.execute('SELECT MAX(id) FROM messages WHERE session_id=?', (session_id,)).fetchone()[0]
+    try:
+        snapshot = read_snapshot(session_id, latest)
+    except ValueError:
+        raise ApiError(409, 'session_changed', '知识状态正在更新，请重试。') from None
+    plan = (snapshot or {}).get('plan') or {}
+    return response({'question': assignment['question'], 'requirements': assignment['requirements'],
+                     'lesson_plan': saved['content'] if saved else None, 'goals': plan.get('goals', [])})
+
+
 @api.post('/sessions/<id:session_id>/messages')
 @authenticated('student')
 def send_explanation(session_id):
     body = json_body()
     request_id = field(body, 'request_id', 64)
     explanation = field(body, 'text', 4000)
+    quote_id = body.get('quote_message_id')
+    if quote_id is not None and (type(quote_id) is not int or not 0 < quote_id < 2**63):
+        raise ApiError(400, 'invalid_quote', '引用的消息编号无效。')
     session = own_session(session_id)
-    saved = previous_turn(session_id, request_id, explanation)
+    saved = previous_turn(session_id, request_id, explanation, quote_id)
     if saved:
         return response(saved)
     active_session(session)
     assignment = session_assignment(session)
     history = session_messages(session_id)
+    quoted_context = None
+    if quote_id is not None:
+        quoted = next((item for item in history if item['id'] == quote_id), None)
+        if quoted is None:
+            raise ApiError(404, 'quote_not_found', '本会话没有这条引用消息。')
+        quoted_context = quoted['text'][:1200]
+    verified = False
     config = current_app.config
     mode = config['AI_MODE']
     source = 'mock' if mode == 'mock' else 'model'
@@ -614,21 +649,21 @@ def send_explanation(session_id):
             raise ApiError(409, 'session_changed', '会话在回复生成前已更新，请重试。') from None
     try:
         if mode == 'agent':
-            reply = agent_reply(config, assignment, session, history, request_id, explanation, snapshot=snapshot)
+            reply = agent_reply(config, assignment, session, history, request_id, explanation, snapshot=snapshot, quoted_context=quoted_context)
             if stateful:
-                reply, proposed_state = reply
+                reply, proposed_state, verified = reply
         elif mode == 'model':
             reply = model_reply(config, assignment, session['basis'], history, explanation)
         else:
             reply = mock_reply(assignment, history, explanation)
     except TutorUnavailable:
-        saved = previous_turn(session_id, request_id, explanation)
+        saved = previous_turn(session_id, request_id, explanation, quote_id)
         if saved:
             return response(saved)
         raise ApiError(502, 'tutor_unavailable', '讲题服务暂时不可用，请重试。') from None
 
     with write_transaction() as db:
-        saved = previous_turn(session_id, request_id, explanation)
+        saved = previous_turn(session_id, request_id, explanation, quote_id)
         if saved:
             return response(saved)
         active_session(own_session(session_id))
@@ -639,6 +674,12 @@ def send_explanation(session_id):
             raise ApiError(409, 'session_changed', '知识规划已更新，请重试本轮讲解。')
         user = add_message(db, session_id, 'user', explanation, 'user', request_id)
         student = add_message(db, session_id, 'student', reply, source, request_id)
+        if quote_id is not None:
+            db.execute('INSERT INTO message_quotes VALUES (?, ?)', (user['id'], quote_id))
+            user['quote_message_id'] = quote_id
+        if verified:
+            db.execute('INSERT INTO verified_speech_messages VALUES (?)', (student['id'],))
+            student['speakable'] = 1
         if proposed_state is not None:
             save_snapshot(db, session_id, student['id'], proposed_state)
         return response([user, student], 201)
@@ -724,9 +765,13 @@ def create_app(config=None):
         return result
 
     from learning import learning_api
+    from speech import SpeechService, speech_api
+
+    app.extensions['teaching_speech'] = SpeechService(app.config.get('SPEECH_PROVIDER'))
 
     app.register_blueprint(api)
     app.register_blueprint(learning_api)
+    app.register_blueprint(speech_api)
     register(app)
     with app.app_context():
         initialize()

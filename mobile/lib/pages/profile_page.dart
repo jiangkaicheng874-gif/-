@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../interaction/voice.dart';
+import '../interaction/voice_settings_page.dart';
 import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../state/auth_state.dart';
@@ -72,6 +74,19 @@ class ProfilePage extends StatelessWidget {
             ]),
           ),
           if (auth != null) ...[
+            if (auth.user case final user?)
+              ListTile(
+                leading: const Icon(Icons.record_voice_over_outlined),
+                title: const Text('声音设置'),
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => VoiceSettingsPage(
+                          api: VoiceApi(auth.api),
+                          preferences:
+                              VoicePreferences(auth.api.baseUrl, user.id)),
+                    )),
+              ),
             const SectionHeader('我的账号'),
             SoftCard(child: Text('${auth.user?.displayName ?? ''} · 学生')),
             TextButton(

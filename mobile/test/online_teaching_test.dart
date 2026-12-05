@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:budong_tongxue/data/teaching_api.dart';
+import 'package:budong_tongxue/interaction/rich_message.dart';
 import 'package:budong_tongxue/models/models.dart';
 import 'package:budong_tongxue/main.dart';
 import 'package:budong_tongxue/widgets/xiaozhi.dart';
@@ -87,9 +88,14 @@ void main() {
     const text = '协方差用来描述两个随机变量的线性变化关系。';
     await _send(tester, text);
     await tester.pumpAndSettle();
-    expect(find.text(text), findsOneWidget);
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('teaching-input')))
+            .controller!
+            .text,
+        text);
     expect(find.textContaining('请重试'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('teaching-send')));
+    await tester.tap(find.textContaining('请重试'));
     await tester.pumpAndSettle();
     expect(find.text('这是服务端返回的回复。'), findsOneWidget);
     expect(api.requests.length, 2);
@@ -134,7 +140,8 @@ void main() {
       await tester.pumpAndSettle();
       final bubble = find.descendant(
         of: find.byKey(ValueKey('teaching-message-${serverReply.id}')),
-        matching: find.text(serverReply.text),
+        matching: find.byWidgetPredicate(
+            (w) => w is RichMessage && w.raw == serverReply.text),
       );
       expect(bubble, findsOneWidget);
       debugPrint('线上界面第 $turn 轮：${serverReply.text}');

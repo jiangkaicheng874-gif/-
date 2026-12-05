@@ -18,14 +18,15 @@ class AppState extends ChangeNotifier {
   String? evaluationText;
   bool _disposed = false;
   int? _remoteSession;
+  int? get remoteSessionId => _remoteSession;
   String? remoteTopic;
   DateTime? _localStarted;
   int lastSessionMinutes = 0;
   int get sessionElapsedMinutes => _localStarted == null
       ? 0
       : DateTime.now().difference(_localStarted!).inMinutes;
-  (String, String, String, String)? _pendingPractice;
-  (String, String)? _pendingTurn;
+  (String, String, String, String, String)? _pendingPractice;
+  (String, int?, String)? _pendingTurn;
   String? _pendingHint;
 
   String _requestId() {
@@ -41,6 +42,8 @@ class AppState extends ChangeNotifier {
               Role.values.byName(row['role'] as String),
               row['text'] as String,
               id: row['id'] as int,
+              quoteId: row['quote_message_id'] as int?,
+              speakable: row['speakable'] == 1,
             ))
         .toList();
     if (replace) messages.clear();
@@ -60,22 +63,25 @@ class AppState extends ChangeNotifier {
     await _resumeRemote(session, topic ?? point.title);
   }
 
-  Future<void> startPractice(String topic, String requirements) async {
+  Future<void> startPractice(String topic, String requirements,
+      {String outline = ''}) async {
     final selected = basis.name;
     if (_pendingPractice
         case (
           final String oldTopic,
           final String oldRequirements,
           final String oldBasis,
+          final String oldOutline,
           _
         )
-        when (oldTopic, oldRequirements, oldBasis) !=
-            (topic, requirements, selected)) {
+        when (oldTopic, oldRequirements, oldBasis, oldOutline) !=
+            (topic, requirements, selected, outline)) {
       _pendingPractice = null;
     }
-    _pendingPractice ??= (topic, requirements, selected, _requestId());
-    final session = await api!
-        .startPractice(topic, requirements, selected, _pendingPractice!.$4);
+    _pendingPractice ??= (topic, requirements, selected, outline, _requestId());
+    final session = await api!.startPractice(
+        topic, requirements, selected, _pendingPractice!.$5,
+        outline: outline);
     await _resumeRemote(session, topic);
     _pendingPractice = null;
   }
@@ -101,12 +107,17 @@ class AppState extends ChangeNotifier {
     _mergeRemote(history, replace: true);
   }
 
-  Future<void> sendRemote(String text) async {
+  Future<void> sendRemote(String text, {int? quoteId}) async {
     final service = api!;
     final session = _remoteSession!;
-    if (_pendingTurn?.$1 != text) _pendingTurn = (text, _requestId());
+    if (_pendingTurn?.$1 != text || _pendingTurn?.$2 != quoteId) {
+      _pendingTurn = (text, quoteId, _requestId());
+    }
     try {
-      _mergeRemote(await service.send(session, _pendingTurn!.$2, text));
+      final id = _pendingTurn!.$3;
+      _mergeRemote(quoteId == null
+          ? await service.send(session, id, text)
+          : await service.sendQuoted(session, id, text, quoteId));
       _pendingTurn = null;
     } on TeachingApiError catch (error) {
       if (error.code == 'session_changed') {

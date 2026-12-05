@@ -92,6 +92,11 @@ run() {
   host=${TABLET_HOST:-$(ipconfig getifaddr en0 2>/dev/null || ifconfig en0 | awk '$1=="inet" {print $2; exit}')}
   [[ -n "$host" ]] || { echo '请先连接 Wi-Fi，或用 TABLET_HOST 指定 Mac 的局域网地址。' >&2; return 1; }
   "$agent_py" -c 'from agent.llm import LLMConfig; LLMConfig.from_env()'
+  if "$backend_py" -c 'import edge_tts' >/dev/null 2>&1; then
+    echo 'Flask 语音服务已启用，供应方为 Edge TTS。'
+  else
+    echo '语音依赖未安装。文字服务可用，请安装 backend/requirements.txt 启用合成。' >&2
+  fi
   # Check the target interface before touching the database or starting an Agent.
   agent_port=$("$agent_py" - "$host" "$port" <<'PYPORT'
 import ipaddress

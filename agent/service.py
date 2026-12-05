@@ -17,6 +17,7 @@ from time import perf_counter
 
 from ._model import Calls
 from .engine import L2Engine
+from .respond import fallback
 from .llm import LLMClient, LLMConfig, LLMError, _read_env
 from .respond import MODES, Mode
 from .snapshot import LIMIT
@@ -107,7 +108,12 @@ class TeachingService:
         engine = L2Engine(self.model, mode=self.mode)
         engine.initialize(assignment["question"], requirements=assignment.get("requirements", ""),
                           basis=body["basis"])
-        engine.set_history(body["history"])
+        history = body["history"]
+        quoted = body.get("quoted_context")
+        if isinstance(quoted, str) and quoted.strip() and len(quoted) <= 1300:
+            # Only generation sees the reference as non-teacher dialogue context.
+            history = [*history, {"role": "student", "text": f"引用的既有消息（仅供对话指代，不是新讲授）：{quoted}"}]
+        engine.set_history(history)
         snapshot = body.get("snapshot")
         if snapshot is not None:
             if len(encoded(snapshot)) > LIMIT:
@@ -129,12 +135,20 @@ class TeachingService:
         engine.prepare(calls)
         if body["operation"] == "prepare":
             return {"snapshot": engine.export_snapshot(), "metrics": calls.summary()}
-        update = engine.learn(body["text"], calls=calls, started=started)
+        interaction_prompts = {
+            "请用自己的话复述目前听到的讲解。", "你自己算算当前题目。",
+            "请说说哪里没听懂。", "请总结一下目前的讲解。",
+        }
+        update = engine.learn(body["text"], calls=calls, started=started,
+                              solve=body["text"] in interaction_prompts)
         reply = engine.respond(update)
         if reply.warning:
             # 与 Flask 的承诺一致：Respond 失败时也不提交这一轮。
             raise Problem(502, "agent_reply_failed")
-        value = {"text": reply.text, "metrics": reply.metrics}
+        # Presentation metadata only. The verification and all learning modes stay unchanged.
+        value = {"text": reply.text, "metrics": reply.metrics,
+                 "verified_for_speech": self.mode == "C" and reply.text != fallback()
+                 and any(call.stage == "Verify" for call in calls.calls)}
         if "snapshot" in body:
             value["snapshot"] = engine.export_snapshot()
             if len(encoded(value["snapshot"])) > LIMIT:
